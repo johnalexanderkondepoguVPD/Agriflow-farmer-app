@@ -1,0 +1,47 @@
+# Flutter/Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# Android
+android/local.properties
+android/.gradle/
+android/app/build/
+android/key.properties
+*.jks
+*.keystore
+
+# iOS
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/.last_build_id
+ios/Runner.xcworkspace/xcuserdata/
+ios/Runner/GeneratedPluginRegistrant.*
+
+# macOS
+macos/Flutter/GeneratedPluginRegistrant.swift
+
+# Environment / secrets — NEVER commit these
+.env
+*.env.local
+google-services.json
+GoogleService-Info.plist
+
+# APK files — intentionally included for handover (tracked below)
+# srisivasai-farmer-release.apk ← INCLUDED intentionally
+
+# Misc
+*.log
+.DS_Store
+Thumbs.db
+
+*.apk
+
