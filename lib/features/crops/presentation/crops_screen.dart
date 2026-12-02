@@ -51,14 +51,15 @@ const List<String> kGrowthStages = ['Sowing', 'Growing', 'Maturity', 'Harvest'];
 
 class CropsScreen extends StatefulWidget {
   final String? initialCropId;
-  const CropsScreen({super.key, this.initialCropId});
+  final FarmerRepository? repository;
+  const CropsScreen({super.key, this.initialCropId, this.repository});
 
   @override
   State<CropsScreen> createState() => _CropsScreenState();
 }
 
 class _CropsScreenState extends State<CropsScreen> {
-  final _repository = FarmerRepository();
+  late final FarmerRepository _repository = widget.repository ?? FarmerRepository();
 
   List<Map<String, dynamic>> _crops = [];
   List<Map<String, dynamic>> _visits = [];
@@ -1080,6 +1081,7 @@ class _CropsScreenState extends State<CropsScreen> {
                     ],
                   ),
                 ),
+                const SizedBox(width: 8),
                 ElevatedButton.icon(
                   onPressed: _showAddCropModal,
                   icon: const Icon(Icons.add, size: 18, color: Colors.white),
@@ -1146,12 +1148,15 @@ class _CropsScreenState extends State<CropsScreen> {
                               ),
                             ),
                             const SizedBox(width: 6),
-                            Text(
-                              context.tr('acresTotal'),
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                color: Color(0xD9FFFFFF),
-                                fontWeight: FontWeight.w600,
+                            Flexible(
+                              child: Text(
+                                context.tr('acresTotal'),
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: Color(0xD9FFFFFF),
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ],
@@ -1375,43 +1380,52 @@ class _CropsScreenState extends State<CropsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 46,
-                    height: 46,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE7F4EB),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Center(
-                      child: Text(getCropEmoji(cropType), style: const TextStyle(fontSize: 24)),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        cropName.isNotEmpty && cropName.toLowerCase() != cropType.toLowerCase()
-                            ? '${CropTranslationHelper.translateCropName(cropType, context)} · $cropName'
-                            : CropTranslationHelper.translateCropName(cropType, context),
-                        style: const TextStyle(
-                          fontFamily: 'Fraunces',
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF1E293B),
-                        ),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE7F4EB),
+                        borderRadius: BorderRadius.circular(16),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$acres ${CropTranslationHelper.translateUnit('acres', context)}',
-                        style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                      child: Center(
+                        child: Text(getCropEmoji(cropType), style: const TextStyle(fontSize: 24)),
                       ),
-                    ],
-                  ),
-                ],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            cropName.isNotEmpty && cropName.toLowerCase() != cropType.toLowerCase()
+                                ? '${CropTranslationHelper.translateCropName(cropType, context)} · $cropName'
+                                : CropTranslationHelper.translateCropName(cropType, context),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: 'Fraunces',
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF1E293B),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '$acres ${CropTranslationHelper.translateUnit('acres', context)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 decoration: BoxDecoration(
@@ -1440,9 +1454,13 @@ class _CropsScreenState extends State<CropsScreen> {
                 '${context.tr('sowed')}: ',
                 style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
               ),
-              Text(
-                sowingDate,
-                style: const TextStyle(fontSize: 12.5, color: Color(0xFF1E293B), fontWeight: FontWeight.w700),
+              Flexible(
+                child: Text(
+                  sowingDate,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF1E293B), fontWeight: FontWeight.w700),
+                ),
               ),
             ],
           ),
@@ -1481,49 +1499,58 @@ class _CropsScreenState extends State<CropsScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 22,
-                          height: 22,
-                          decoration: BoxDecoration(
-                            color: isDone ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Center(
-                            child: Text(
-                              isDone ? '✓' : '!',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w900,
-                                color: isDone ? const Color(0xFF166534) : const Color(0xFFD97706),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 22,
+                            height: 22,
+                            decoration: BoxDecoration(
+                              color: isDone ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Center(
+                              child: Text(
+                                isDone ? '✓' : '!',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                  color: isDone ? const Color(0xFF166534) : const Color(0xFFD97706),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              label,
-                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  label,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  dateText == 'Not scheduled yet'
+                                      ? (CropTranslationHelper.isTelugu(context) ? 'ఇంకా షెడ్యూల్ కాలేదు' : dateText)
+                                      : (CropTranslationHelper.isTelugu(context) ? 'షెడ్యూల్: $dateText' : 'Scheduled: $dateText'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: dateText == 'Not scheduled yet' ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              dateText == 'Not scheduled yet'
-                                  ? (CropTranslationHelper.isTelugu(context) ? 'ఇంకా షెడ్యూల్ కాలేదు' : dateText)
-                                  : (CropTranslationHelper.isTelugu(context) ? 'షెడ్యూల్: $dateText' : 'Scheduled: $dateText'),
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: dateText == 'Not scheduled yet' ? const Color(0xFF94A3B8) : const Color(0xFF475569),
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                       decoration: BoxDecoration(

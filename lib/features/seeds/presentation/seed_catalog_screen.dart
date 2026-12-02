@@ -21,8 +21,9 @@ import '../../../data/repositories/farmer_repository.dart';
 /// Error / empty / loading states shown exactly when data is absent.
 class SeedCatalogScreen extends StatefulWidget {
   final String? initialTab;
+  final FarmerRepository? repository;
 
-  const SeedCatalogScreen({super.key, this.initialTab});
+  const SeedCatalogScreen({super.key, this.initialTab, this.repository});
 
   static String getFallbackAsset(Map<String, dynamic> seed) =>
       _SeedCatalogScreenState.getFallbackAsset(seed);
@@ -47,7 +48,7 @@ class SeedCatalogScreen extends StatefulWidget {
 }
 
 class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
-  final _repo = FarmerRepository();
+  late final FarmerRepository _repo = widget.repository ?? FarmerRepository();
   final _searchController = TextEditingController();
 
   // State
@@ -1614,7 +1615,7 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
     setState(() {
       _selectedSeed = seed;
       _grade = 'A';
-      _quantities[seedId] = 1; // SSS-004: Default quantity to 1 kg on opening
+      _quantities[seedId] = (_quantities[seedId] ?? 1).clamp(1, 50);
     });
 
     showModalBottomSheet(
@@ -1676,14 +1677,12 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         _qtyButton('-', () {
-                          final next = ((_quantities[seedId] ?? 1) - 1).clamp(1, 50);
-                          setState(() => _quantities[seedId] = next);
+                          _handleQtyChange(seedId, -1);
                           setSheetState(() {});
                         }),
                         Text('${_quantities[seedId] ?? 1}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF1C2A21))),
                         _qtyButton('+', () {
-                          final next = ((_quantities[seedId] ?? 1) + 1).clamp(1, 50);
-                          setState(() => _quantities[seedId] = next);
+                          _handleQtyChange(seedId, 1);
                           setSheetState(() {});
                         }),
                       ],

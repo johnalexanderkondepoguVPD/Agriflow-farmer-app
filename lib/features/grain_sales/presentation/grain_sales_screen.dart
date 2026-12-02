@@ -66,14 +66,15 @@ String getGrainAsset(String? type) {
 }
 
 class GrainSalesScreen extends StatefulWidget {
-  const GrainSalesScreen({super.key});
+  final FarmerRepository? repository;
+  const GrainSalesScreen({super.key, this.repository});
 
   @override
   State<GrainSalesScreen> createState() => GrainSalesScreenState();
 }
 
 class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingObserver {
-  final _repository = FarmerRepository();
+  late final FarmerRepository _repository = widget.repository ?? FarmerRepository();
   final _searchController = TextEditingController();
 
   List<Map<String, dynamic>> _warehouses = [];
@@ -378,14 +379,18 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            '${context.tr('selectWarehouseLocation')} *',
-                            style: GoogleFonts.manrope(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: const Color(0xFF475569),
+                          Expanded(
+                            child: Text(
+                              '${context.tr('selectWarehouseLocation')} *',
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.manrope(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF475569),
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Text(
                             'Available: $availableQtl Qtl',
                             style: GoogleFonts.manrope(
@@ -736,6 +741,43 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
     );
   }
 
+  Widget _buildDialogDetailRow(
+    String label,
+    String value, {
+    double fontSize = 13,
+    TextStyle? labelStyle,
+    TextStyle? valueStyle,
+  }) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: labelStyle ??
+              GoogleFonts.manrope(
+                fontSize: fontSize,
+                color: const Color(0xFF64748B),
+                fontWeight: FontWeight.w600,
+              ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: valueStyle ??
+                GoogleFonts.manrope(
+                  fontSize: fontSize,
+                  color: const Color(0xFF1E293B),
+                  fontWeight: FontWeight.w800,
+                ),
+          ),
+        ),
+      ],
+    );
+  }
+
   void _showInvoiceModal(Map<String, dynamic> invoice) {
     showDialog(
       context: context,
@@ -743,7 +785,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
         return Dialog(
           backgroundColor: Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 26),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -791,53 +833,35 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                   ),
                   child: Column(
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Date:', style: GoogleFonts.manrope(fontSize: 13, color: const Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                          Text(invoice['date'] ?? '', style: GoogleFonts.manrope(fontSize: 13, color: const Color(0xFF1E293B), fontWeight: FontWeight.w800)),
-                        ],
+                      _buildDialogDetailRow('Date:', invoice['date'] ?? ''),
+                      const SizedBox(height: 10),
+                      _buildDialogDetailRow(
+                        'Status:',
+                        invoice['status'] ?? 'Confirmed',
+                        valueStyle: GoogleFonts.manrope(
+                          fontSize: 13,
+                          color: const Color(0xFF166534),
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                       const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Status:', style: GoogleFonts.manrope(fontSize: 13, color: const Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                          Text(invoice['status'] ?? 'Confirmed', style: GoogleFonts.manrope(fontSize: 13, color: const Color(0xFF166534), fontWeight: FontWeight.w800)),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Item:', style: GoogleFonts.manrope(fontSize: 13, color: const Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              invoice['item'] ?? '',
-                              textAlign: TextAlign.right,
-                              style: GoogleFonts.manrope(fontSize: 13, color: const Color(0xFF1E293B), fontWeight: FontWeight.w800),
-                            ),
-                          ),
-                        ],
-                      ),
+                      _buildDialogDetailRow('Item:', invoice['item'] ?? ''),
                       const SizedBox(height: 10),
                       const Divider(color: Color(0xFFE2E8F0), height: 1),
                       const SizedBox(height: 10),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Total Amount:', style: GoogleFonts.manrope(fontSize: 13, color: const Color(0xFF1E293B), fontWeight: FontWeight.w800)),
-                          Text(
-                            invoice['total'] ?? 'Delivery Pass Active',
-                            style: GoogleFonts.fraunces(
-                              fontSize: 15,
-                              color: AppColors.forest,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
+                      _buildDialogDetailRow(
+                        'Total Amount:',
+                        invoice['total'] ?? 'Delivery Pass Active',
+                        labelStyle: GoogleFonts.manrope(
+                          fontSize: 13,
+                          color: const Color(0xFF1E293B),
+                          fontWeight: FontWeight.w800,
+                        ),
+                        valueStyle: GoogleFonts.fraunces(
+                          fontSize: 15,
+                          color: AppColors.forest,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ],
                   ),
@@ -888,7 +912,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
         return Dialog(
           backgroundColor: Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -932,37 +956,22 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                   ),
                   child: Column(
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Warehouse:', style: GoogleFonts.manrope(fontSize: 12.5, color: const Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                          Text(invoiceMap['warehouseName'] ?? '', style: GoogleFonts.manrope(fontSize: 12.5, color: const Color(0xFF1E293B), fontWeight: FontWeight.w800)),
-                        ],
+                      _buildDialogDetailRow('Warehouse:', invoiceMap['warehouseName'] ?? '', fontSize: 12.5),
+                      const SizedBox(height: 8),
+                      _buildDialogDetailRow('Date:', invoiceMap['date'] ?? '', fontSize: 12.5),
+                      const SizedBox(height: 8),
+                      _buildDialogDetailRow(
+                        'Status:',
+                        invoiceMap['status'] ?? '',
+                        fontSize: 12.5,
+                        valueStyle: GoogleFonts.manrope(
+                          fontSize: 12.5,
+                          color: const Color(0xFF166534),
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                       const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Date:', style: GoogleFonts.manrope(fontSize: 12.5, color: const Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                          Text(invoiceMap['date'] ?? '', style: GoogleFonts.manrope(fontSize: 12.5, color: const Color(0xFF1E293B), fontWeight: FontWeight.w800)),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Status:', style: GoogleFonts.manrope(fontSize: 12.5, color: const Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                          Text(invoiceMap['status'] ?? '', style: GoogleFonts.manrope(fontSize: 12.5, color: const Color(0xFF166534), fontWeight: FontWeight.w800)),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('Quantity:', style: GoogleFonts.manrope(fontSize: 12.5, color: const Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                          Text('${slot['quantity_kg']} kg', style: GoogleFonts.manrope(fontSize: 12.5, color: const Color(0xFF1E293B), fontWeight: FontWeight.w800)),
-                        ],
-                      ),
+                      _buildDialogDetailRow('Quantity:', '${slot['quantity_kg']} kg', fontSize: 12.5),
                     ],
                   ),
                 ),
@@ -1215,14 +1224,19 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    context.tr('availableWarehouses'),
-                    style: GoogleFonts.fraunces(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.forest,
+                  Expanded(
+                    child: Text(
+                      context.tr('availableWarehouses'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.fraunces(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.forest,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                     decoration: BoxDecoration(
@@ -1448,23 +1462,37 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  CropTranslationHelper.isTelugu(context)
-                                      ? 'వాడినవి: $usedQtl ${CropTranslationHelper.translateUnit('qtl', context)}'
-                                      : 'Used: $usedQtl Qtl',
-                                  style: GoogleFonts.manrope(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0xFF64748B)),
+                                Flexible(
+                                  child: Text(
+                                    CropTranslationHelper.isTelugu(context)
+                                        ? 'వాడినవి: $usedQtl ${CropTranslationHelper.translateUnit('qtl', context)}'
+                                        : 'Used: $usedQtl Qtl',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.manrope(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0xFF64748B)),
+                                  ),
                                 ),
-                                Text(
-                                  CropTranslationHelper.isTelugu(context)
-                                      ? 'అందుబాటులో: $availQtl ${CropTranslationHelper.translateUnit('qtl', context)}'
-                                      : 'Available: $availQtl Qtl',
-                                  style: GoogleFonts.manrope(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0xFF64748B)),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    CropTranslationHelper.isTelugu(context)
+                                        ? 'అందుబాటులో: $availQtl ${CropTranslationHelper.translateUnit('qtl', context)}'
+                                        : 'Available: $availQtl Qtl',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.manrope(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0xFF64748B)),
+                                  ),
                                 ),
-                                Text(
-                                  CropTranslationHelper.isTelugu(context)
-                                      ? 'మొత్తం: $totalQtl ${CropTranslationHelper.translateUnit('qtl', context)}'
-                                      : 'Total: $totalQtl Qtl',
-                                  style: GoogleFonts.manrope(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0xFF64748B)),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    CropTranslationHelper.isTelugu(context)
+                                        ? 'మొత్తం: $totalQtl ${CropTranslationHelper.translateUnit('qtl', context)}'
+                                        : 'Total: $totalQtl Qtl',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.manrope(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0xFF64748B)),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1479,14 +1507,19 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    context.tr('yourPastBookings'),
-                    style: GoogleFonts.fraunces(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.forest,
+                  Expanded(
+                    child: Text(
+                      context.tr('yourPastBookings'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.fraunces(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.forest,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   if (_bookings.length > 3)
                     TextButton(
                       style: TextButton.styleFrom(
@@ -1662,12 +1695,16 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                                             ),
                                           ),
                                           const SizedBox(width: 5),
-                                          Text(
-                                            '${dateInfo.day} ${dateInfo.monthYear}',
-                                            style: GoogleFonts.manrope(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: const Color(0xFF64748B),
+                                          Expanded(
+                                            child: Text(
+                                              '${dateInfo.day} ${dateInfo.monthYear}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: GoogleFonts.manrope(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: const Color(0xFF64748B),
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -1701,14 +1738,19 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  '${getGrainEmoji(slot['grain_type'])} ${CropTranslationHelper.translateCropName(slot['grain_type'] ?? 'Grain', context)}',
-                                  style: GoogleFonts.manrope(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: const Color(0xFF1E293B),
+                                Expanded(
+                                  child: Text(
+                                    '${getGrainEmoji(slot['grain_type'])} ${CropTranslationHelper.translateCropName(slot['grain_type'] ?? 'Grain', context)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.manrope(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF1E293B),
+                                    ),
                                   ),
                                 ),
+                                const SizedBox(width: 8),
                                 Row(
                                   children: [
                                     Text(
