@@ -46,6 +46,9 @@ class _FakeGrainSalesRepository extends FarmerRepository {
   Future<List<Map<String, dynamic>>> getGrainSales([dynamic farmerId]) async => [];
 
   @override
+  Future<List<Map<String, dynamic>>> getCrops([dynamic farmerId]) async => [];
+
+  @override
   Future<List<Map<String, dynamic>>> getSeeds({
     String? q,
     String? cropType,
@@ -72,6 +75,8 @@ class _FakeGrainSalesRepository extends FarmerRepository {
     required String bookingDate,
     String? deliveryAddress,
     String? warehouseSlotId,
+    String? cropId,
+    String? notes,
   }) async {
     return {
       'success': true,

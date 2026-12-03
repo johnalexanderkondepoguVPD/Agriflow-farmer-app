@@ -181,6 +181,8 @@ class _FakeAllFormsRepository extends FarmerRepository {
     required String bookingDate,
     String? deliveryAddress,
     String? warehouseSlotId,
+    String? cropId,
+    String? notes,
   }) async {
     bookSlotCalls++;
     return {

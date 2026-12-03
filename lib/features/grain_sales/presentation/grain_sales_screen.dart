@@ -84,6 +84,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
   List<Map<String, dynamic>> _marketRates = [];
   List<Map<String, dynamic>> _grainSales = [];
   List<Map<String, dynamic>> _seeds = [];
+  List<Map<String, dynamic>> _crops = [];
 
   bool _isLoading = true;
   bool _isRetrying = false;
@@ -159,6 +160,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
       final marketRatesFuture = _repository.getMarketRates().catchError((_) => <Map<String, dynamic>>[]);
       final grainSalesFuture = _repository.getGrainSales().catchError((_) => <Map<String, dynamic>>[]);
       final seedsFuture = _repository.getSeeds().catchError((_) => <Map<String, dynamic>>[]);
+      final cropsFuture = _repository.getCrops().catchError((_) => <Map<String, dynamic>>[]);
 
       final results = await Future.wait([
         profileFuture,
@@ -167,6 +169,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
         marketRatesFuture,
         grainSalesFuture,
         seedsFuture,
+        cropsFuture,
       ]);
 
       final profile = results[0] as Map<String, dynamic>?;
@@ -175,6 +178,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
       final marketRatesData = results[3] as List<Map<String, dynamic>>;
       final grainSalesData = results[4] as List<Map<String, dynamic>>;
       final seedsData = results[5] as List<Map<String, dynamic>>;
+      final cropsData = results[6] as List<Map<String, dynamic>>;
 
       if (profile != null && profile['farmer_id'] != null) {
         _farmerId = profile['farmer_id']?.toString();
@@ -187,6 +191,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
           _marketRates = marketRatesData;
           _grainSales = grainSalesData;
           _seeds = seedsData;
+          _crops = cropsData;
           _isLoading = false;
           _isRetrying = false;
           _errorMessage = null; // Stale error cleared on success!
@@ -367,10 +372,32 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
     }
   }
 
+  bool _isCropHarvestReady(Map<String, dynamic> crop) {
+    final lc = (crop['lifecycle_status'] ?? crop['lifecycleStatus'] ?? '').toString().toLowerCase();
+    if (lc == 'sold' || lc == 'failed') return false;
+    final st = (crop['status'] ?? crop['stage'] ?? '').toString().toLowerCase();
+    return st == 'harvest' || lc == 'harvested';
+  }
+
+  Map<String, dynamic>? _findActiveBookingForCrop(String cropId) {
+    for (final b in _bookings) {
+      if (!_isBookingCancelable(b)) continue;
+      final bCropId = b['crop_id']?.toString();
+      final notes = b['notes']?.toString() ?? '';
+      if (bCropId == cropId || notes.contains('[Crop:$cropId]')) {
+        return b;
+      }
+    }
+    return null;
+  }
+
   void _openBookingModal({
     dynamic warehouseId,
     String? initialDate,
     String? warehouseSlotId,
+    String? cropId,
+    String? initialGrainType,
+    double? initialQuantityKg,
   }) {
     if (_warehouses.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -384,7 +411,25 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
 
     dynamic selectedWhId = warehouseId ?? _warehouses.first['id'];
     String selectedGrain = 'Cotton (Kapus)';
-    final qtyController = TextEditingController();
+    if (initialGrainType != null && initialGrainType.trim().isNotEmpty) {
+      final low = initialGrainType.toLowerCase();
+      if (low.contains('paddy') || low.contains('rice')) {
+        selectedGrain = 'Paddy / Rice';
+      } else if (low.contains('maize') || low.contains('corn')) {
+        selectedGrain = 'Yellow Maize';
+      } else if (low.contains('groundnut') || low.contains('peanut')) {
+        selectedGrain = 'Groundnut (Pods)';
+      } else if (low.contains('wheat')) {
+        selectedGrain = 'Wheat';
+      } else if (low.contains('sugarcane')) {
+        selectedGrain = 'Sugarcane';
+      } else {
+        selectedGrain = 'Cotton (Kapus)';
+      }
+    }
+    final qtyController = TextEditingController(
+      text: initialQuantityKg != null ? initialQuantityKg.toStringAsFixed(0) : '',
+    );
     final dateController = TextEditingController(
       text: (initialDate != null && initialDate.isNotEmpty)
           ? initialDate
@@ -854,6 +899,8 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                                       quantityKg: qty,
                                       bookingDate: dateController.text.trim(),
                                       deliveryAddress: addr,
+                                      cropId: cropId,
+                                      notes: cropId != null ? '[Crop:$cropId]' : null,
                                     );
 
                                     if (!sheetContext.mounted) return;
@@ -1764,7 +1811,143 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                 ),
                 const SizedBox(height: 20),
 
-              // 3. Available Warehouses Section
+              // 3. Harvest-Ready Crops & Collection Slot Booking
+              if (_crops.isNotEmpty) ...[
+                Text(
+                  'Harvest-Ready Crops',
+                  style: GoogleFonts.fraunces(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.forest,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 156,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _crops.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 12),
+                    itemBuilder: (ctx, idx) {
+                      final crop = _crops[idx];
+                      final cropId = crop['id']?.toString() ?? '';
+                      final cropName = (crop['crop_name'] ?? crop['crop_type'] ?? 'Crop').toString();
+                      final cropType = (crop['crop_type'] ?? '').toString();
+                      final acres = (crop['acres'] as num?)?.toDouble() ?? 0.0;
+                      final ready = _isCropHarvestReady(crop);
+                      final activeBooking = cropId.isNotEmpty ? _findActiveBookingForCrop(cropId) : null;
+                      final stageText = ready ? 'Harvest Ready' : (crop['status'] ?? 'Growing').toString();
+
+                      return Container(
+                        width: 224,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: ready ? AppColors.canopy.withValues(alpha: 0.45) : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    cropName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.manrope(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.forest,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: ready ? const Color(0xFFDCFCE7) : const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    stageText,
+                                    style: GoogleFonts.manrope(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: ready ? const Color(0xFF166534) : const Color(0xFF475569),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Text(
+                              '$cropType · ${acres.toStringAsFixed(1)} Ac',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.manrope(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF64748B),
+                              ),
+                            ),
+                            if (activeBooking != null)
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  'Slot Booked (${(activeBooking['status'] ?? 'pending').toString().toUpperCase()})',
+                                  textAlign: TextAlign.center,
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: const Color(0xFF92400E),
+                                  ),
+                                ),
+                              )
+                            else
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton(
+                                  onPressed: ready
+                                      ? () => _openBookingModal(
+                                            cropId: cropId,
+                                            initialGrainType: cropType,
+                                            initialQuantityKg: (acres > 0 ? acres * 500 : 500),
+                                          )
+                                      : null,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.forest,
+                                    disabledBackgroundColor: const Color(0xFFE2E8F0),
+                                    foregroundColor: Colors.white,
+                                    disabledForegroundColor: const Color(0xFF64748B),
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    elevation: 0,
+                                  ),
+                                  child: Text(
+                                    ready ? 'Book Harvest Slot' : 'Not Harvest Ready',
+                                    style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 20),
+              ],
+
+              // 4. Available Warehouses Section
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [

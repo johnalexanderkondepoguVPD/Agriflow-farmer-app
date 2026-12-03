@@ -538,16 +538,20 @@ class FarmerRepository {
     required String bookingDate,
     String? deliveryAddress,
     String? warehouseSlotId,
+    String? cropId,
+    String? notes,
   }) async {
     final slotId = warehouseSlotId?.toString().trim();
 
     final payload = <String, dynamic>{
       'warehouse_id': warehouseId.toString(),
       if (slotId != null && slotId.isNotEmpty) 'warehouse_slot_id': slotId,
+      if (cropId != null && cropId.trim().isNotEmpty) 'crop_id': cropId.trim(),
       'grain_type': grainType,
       'quantity_kg': quantityKg,
       'booking_date': bookingDate,
       'delivery_address': (deliveryAddress ?? '').trim(),
+      if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
     };
 
     final res = await _client.call<Map<String, dynamic>>(
