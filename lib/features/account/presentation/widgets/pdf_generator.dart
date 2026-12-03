@@ -20,7 +20,8 @@ class NativePdfGenerator {
     double totalDebits = 0;
 
     for (var tx in transactions) {
-      final amt = (tx['amount'] ?? tx['total_price'] ?? 0).toDouble();
+      final rawAmt = tx['amount'] ?? tx['total_price'] ?? 0;
+      final amt = rawAmt is num ? rawAmt.toDouble() : (double.tryParse(rawAmt.toString()) ?? 0.0);
       final dir = (tx['direction'] ?? tx['type'] ?? 'credit').toString().toLowerCase();
       if (dir == 'credit') {
         totalCredits += amt;
@@ -194,7 +195,8 @@ class NativePdfGenerator {
                 final refType = (t['reference_type'] ?? t['type'] ?? 'OTHER').toString().replaceAll('_', ' ').toUpperCase();
 
                 final dir = (t['direction'] ?? 'credit').toString().toLowerCase();
-                final amtNum = (t['amount'] ?? 0).toDouble();
+                final rawAmtNum = t['amount'] ?? t['total_price'] ?? 0;
+                final amtNum = rawAmtNum is num ? rawAmtNum.toDouble() : (double.tryParse(rawAmtNum.toString()) ?? 0.0);
                 final prefix = dir == 'credit' ? '+' : '-';
                 final amountStr = '$prefix Rs. ${amtNum.toStringAsFixed(2)}';
 

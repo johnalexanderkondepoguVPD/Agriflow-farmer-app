@@ -2447,16 +2447,38 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                     );
                   },
                 ),
-              if (_grainSales.isNotEmpty) ...[
-                const SizedBox(height: 24),
-                Text(
-                  'Recent Grain Sale Offers',
-                  style: GoogleFonts.fraunces(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.forest,
+              const SizedBox(height: 24),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Recent Grain Sale Offers',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.fraunces(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.forest,
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  TextButton.icon(
+                    onPressed: _openSubmitOfferModal,
+                    icon: const Icon(Icons.add_circle_outline, size: 17, color: AppColors.canopy),
+                    label: Text(
+                      'Submit Offer',
+                      style: GoogleFonts.manrope(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.canopy,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_grainSales.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 ListView.separated(
                   shrinkWrap: true,
@@ -2471,6 +2493,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                     final goodKg = (sale['good_material_kg'] as num?)?.toDouble() ?? 0.0;
                     final totalAmt = (sale['total_amount'] as num?)?.toDouble() ?? 0.0;
                     final status = (sale['status']?.toString() ?? 'pending').toUpperCase();
+                    final canWithdraw = status == 'PENDING' && sale['id'] != null;
                     return Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
@@ -2539,6 +2562,20 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                                     fontSize: 12.5,
                                     fontWeight: FontWeight.w800,
                                     color: AppColors.forest,
+                                  ),
+                                ),
+                              ],
+                              if (canWithdraw) ...[
+                                const SizedBox(height: 4),
+                                GestureDetector(
+                                  onTap: () => _withdrawOffer(sale['id'].toString()),
+                                  child: Text(
+                                    'Withdraw',
+                                    style: GoogleFonts.manrope(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFFDC2626),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -2679,6 +2716,171 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
         ),
       ),
     );
+  }
+
+  Future<void> _withdrawOffer(String saleId) async {
+    try {
+      await _repository.cancelGrainSale(saleId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Grain offer withdrawn.'), backgroundColor: AppColors.canopy),
+        );
+        _loadData();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', '')), backgroundColor: AppColors.alert),
+        );
+      }
+    }
+  }
+
+  Future<void> _openSubmitOfferModal() async {
+    String selectedCrop = 'Cotton';
+    String selectedGrade = 'A';
+    final qtyController = TextEditingController(text: '500');
+    final priceController = TextEditingController(text: '70');
+    final notesController = TextEditingController();
+    bool submitting = false;
+    String? sheetError;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 20,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Submit Grain Selling Offer',
+                  style: GoogleFonts.fraunces(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.forest),
+                ),
+                const SizedBox(height: 12),
+                if (sheetError != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFFECACA)),
+                    ),
+                    child: Text(sheetError!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                DropdownButtonFormField<String>(
+                  value: selectedCrop,
+                  decoration: const InputDecoration(labelText: 'Crop Type', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: 'Cotton', child: Text('Cotton')),
+                    DropdownMenuItem(value: 'Paddy', child: Text('Paddy / Rice')),
+                    DropdownMenuItem(value: 'Maize', child: Text('Maize')),
+                    DropdownMenuItem(value: 'Groundnut', child: Text('Groundnut')),
+                    DropdownMenuItem(value: 'Wheat', child: Text('Wheat')),
+                    DropdownMenuItem(value: 'Pulses', child: Text('Pulses')),
+                    DropdownMenuItem(value: 'Soybean', child: Text('Soybean')),
+                  ],
+                  onChanged: (v) => setSheetState(() => selectedCrop = v ?? 'Cotton'),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: selectedGrade,
+                  decoration: const InputDecoration(labelText: 'Quality Grade', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: 'A', child: Text('Grade A')),
+                    DropdownMenuItem(value: 'B', child: Text('Grade B')),
+                    DropdownMenuItem(value: 'C', child: Text('Grade C')),
+                  ],
+                  onChanged: (v) => setSheetState(() => selectedGrade = v ?? 'A'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: qtyController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Quantity (kg)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: priceController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Asking Price (₹/kg)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: notesController,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Notes (Optional)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: submitting
+                      ? null
+                      : () async {
+                          final qty = double.tryParse(qtyController.text.trim()) ?? 0;
+                          final price = double.tryParse(priceController.text.trim()) ?? 0;
+                          if (qty <= 0 || qty > 10000000) {
+                            setSheetState(() => sheetError = 'Enter a valid quantity in kg.');
+                            return;
+                          }
+                          if (price <= 0) {
+                            setSheetState(() => sheetError = 'Enter a valid asking price per kg.');
+                            return;
+                          }
+                          setSheetState(() {
+                            submitting = true;
+                            sheetError = null;
+                          });
+                          try {
+                            await _repository.submitGrainSale(
+                              cropType: selectedCrop,
+                              grade: selectedGrade,
+                              quantityKg: qty,
+                              pricePerKg: price,
+                              notes: notesController.text.trim().isNotEmpty ? notesController.text.trim() : null,
+                            );
+                            if (!ctx.mounted) return;
+                            Navigator.pop(ctx);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Grain selling offer submitted!'), backgroundColor: AppColors.canopy),
+                              );
+                              _loadData();
+                            }
+                          } catch (e) {
+                            setSheetState(() {
+                              submitting = false;
+                              sheetError = e.toString().replaceFirst('Exception: ', '');
+                            });
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.forest,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  child: Text(submitting ? 'Submitting...' : 'Submit Offer'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    qtyController.dispose();
+    priceController.dispose();
+    notesController.dispose();
   }
 
   void _showWarehouseFilterSheet() {

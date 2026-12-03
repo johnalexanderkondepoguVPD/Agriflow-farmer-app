@@ -204,6 +204,11 @@ class _AccountScreenState extends State<AccountScreen> {
         _primaryCropController.text = (p['primary_crop'] as String? ?? '').trim();
         _secondaryCropController.text = (p['secondary_crop'] as String? ?? '').trim();
 
+        final rawSoil = (p['soil_type'] as String? ?? '').trim();
+        if (rawSoil.isNotEmpty) _soilType = rawSoil;
+        final rawIrr = (p['irrigation_type'] as String? ?? '').trim();
+        if (rawIrr.isNotEmpty) _irrigationType = rawIrr;
+
         // SSS-014: Capture original baseline values so "Save Changes" is only enabled when modified
         _origName = _nameController.text;
         _origLocation = _locationController.text;
@@ -218,10 +223,10 @@ class _AccountScreenState extends State<AccountScreen> {
         if (rawAvatar != null && rawAvatar.isNotEmpty) {
           _avatarUrl = rawAvatar;
         }
-        _bankNameController.text = p['bank_name'] as String? ?? 'State Bank of India';
+        _bankNameController.text = p['bank_name'] as String? ?? '';
         _accountNumberController.clear();
         _confirmAccountNumberController.clear();
-        _ifscController.text = p['bank_ifsc'] as String? ?? 'SBIN0001234';
+        _ifscController.text = p['bank_ifsc'] as String? ?? '';
         _upiIdController.text = p['upi_id'] as String? ?? '';
 
         final rawAadhaar = (p['aadhaar_url'] ?? p['aadhaar_card_url']) as String?;
@@ -258,7 +263,9 @@ class _AccountScreenState extends State<AccountScreen> {
           _repository.getDashboard(_farmerId!).then((dash) {
             final recentEarnings = (dash['recentEarnings'] as num?)?.toDouble() ?? 0.0;
             if (recentEarnings > 0) {
-              _seasonYield = '${(recentEarnings / 1000).toStringAsFixed(0)}t';
+              _seasonYield = recentEarnings >= 1000
+                  ? '₹${(recentEarnings / 1000).toStringAsFixed(1)}k'
+                  : '₹${recentEarnings.toStringAsFixed(0)}';
             }
           }).catchError((_) {}),
           _loadTransactions(),
@@ -644,6 +651,10 @@ class _AccountScreenState extends State<AccountScreen> {
     try {
       await _repository.updateProfile({
         'acres_of_land': validSize,
+        'soil_type': _soilType,
+        'irrigation_type': _irrigationType,
+        'primary_crop': _primaryCropController.text.trim(),
+        'secondary_crop': _secondaryCropController.text.trim(),
       });
       if (mounted) {
         setState(() {
@@ -3181,8 +3192,8 @@ class _AccountScreenState extends State<AccountScreen> {
 
   // 0. Main Profile Menu Screen
   Widget _buildMainProfileView() {
-    final farmerName = _nameController.text.isNotEmpty ? _nameController.text : 'Asha Rani';
-    final location = _locationController.text.isNotEmpty ? _locationController.text : 'Kurnool';
+    final farmerName = _nameController.text.isNotEmpty ? _nameController.text : 'Farmer';
+    final location = _locationController.text.isNotEmpty ? _locationController.text : 'Not set';
     final initials = farmerName.split(' ').map((n) => n.isNotEmpty ? n[0] : '').take(2).join().toUpperCase();
 
     Widget buildMenuItem({

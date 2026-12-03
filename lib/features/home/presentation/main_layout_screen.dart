@@ -67,8 +67,9 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
     _currentIndex = widget.initialIndex;
     _activatedTabs.add(_currentIndex);
     if (widget.initialSubTab != null) {
-      _seedInitialTab = widget.initialSubTab!;
-      if (widget.initialIndex == 4) {
+      if (widget.initialIndex == 1) {
+        _seedInitialTab = widget.initialSubTab!;
+      } else if (widget.initialIndex == 4) {
         _accountInitialSubView = widget.initialSubTab!;
       }
     }
@@ -123,9 +124,11 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
         oldWidget.initialCropId != widget.initialCropId) {
       setState(() {
         _currentIndex = widget.initialIndex;
+        _activatedTabs.add(_currentIndex);
         if (widget.initialSubTab != null) {
-          _seedInitialTab = widget.initialSubTab!;
-          if (widget.initialIndex == 4) {
+          if (widget.initialIndex == 1) {
+            _seedInitialTab = widget.initialSubTab!;
+          } else if (widget.initialIndex == 4) {
             _accountInitialSubView = widget.initialSubTab!;
           }
         }

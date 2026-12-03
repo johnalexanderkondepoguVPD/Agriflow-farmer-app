@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/localization/crop_translation_helper.dart';
@@ -1870,9 +1873,182 @@ class _CropsScreenState extends State<CropsScreen> {
                 style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Color(0xFF64748B)),
               ),
             ),
+
+          // Leaf Disease Scan Action
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              onPressed: () => _openLeafScanSheet(crop),
+              icon: const Icon(Icons.document_scanner_outlined, size: 16, color: Color(0xFF1B4D3E)),
+              label: const Text(
+                'Scan Leaf Health',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF1B4D3E)),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: Color(0xFFCCE2D0)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              ),
+            ),
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _openLeafScanSheet(Map<String, dynamic> crop) async {
+    final notesController = TextEditingController();
+    File? selectedFile;
+    bool submitting = false;
+    String? sheetError;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Future<void> pickImage(ImageSource source) async {
+            final picker = ImagePicker();
+            final picked = await picker.pickImage(source: source, maxWidth: 1600, imageQuality: 85);
+            if (picked == null) return;
+            final f = File(picked.path);
+            final size = await f.length();
+            if (size > 5 * 1024 * 1024) {
+              setSheetState(() => sheetError = 'Image size must be 5 MB or less.');
+              return;
+            }
+            setSheetState(() {
+              selectedFile = f;
+              sheetError = null;
+            });
+          }
+
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 20,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Leaf Health Scan — ${crop['crop_name'] ?? crop['crop_type'] ?? 'Crop'}',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF15302A)),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Capture or upload a clear leaf photo for agronomy inspection.',
+                    style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                  ),
+                  const SizedBox(height: 14),
+                  if (sheetError != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFECACA)),
+                      ),
+                      child: Text(sheetError!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: submitting ? null : () => pickImage(ImageSource.camera),
+                          icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                          label: const Text('Camera'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: submitting ? null : () => pickImage(ImageSource.gallery),
+                          icon: const Icon(Icons.photo_library_outlined, size: 18),
+                          label: const Text('Gallery'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (selectedFile != null) ...[
+                    const SizedBox(height: 12),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.file(selectedFile!, height: 150, fit: BoxFit.cover),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesController,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Symptoms / Notes (Optional)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: submitting
+                        ? null
+                        : () async {
+                            if (selectedFile == null) {
+                              setSheetState(() => sheetError = 'Please select or capture a leaf photo.');
+                              return;
+                            }
+                            setSheetState(() {
+                              submitting = true;
+                              sheetError = null;
+                            });
+                            try {
+                              await _repository.submitCropInspection(
+                                farmerId: _farmerId,
+                                cropId: crop['id'],
+                                imageFile: selectedFile!,
+                                notes: notesController.text.trim(),
+                              );
+                              if (!ctx.mounted) return;
+                              Navigator.pop(ctx);
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Leaf scan submitted for agronomy review.'),
+                                    backgroundColor: Color(0xFF1B4D3E),
+                                  ),
+                                );
+                                _loadData();
+                              }
+                            } catch (e) {
+                              setSheetState(() {
+                                submitting = false;
+                                sheetError = e.toString().replaceFirst('Exception: ', '');
+                              });
+                            }
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1B4D3E),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    child: Text(submitting ? 'Uploading Scan...' : 'Submit Scan'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    notesController.dispose();
   }
 
   Widget _buildStageTimeline(Map<String, dynamic> crop, int activeStageIndex) {

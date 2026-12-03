@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
+import '../../core/constants/app_constants.dart';
 import '../../core/network/api_client.dart';
 import '../../core/services/notification_service.dart';
 
@@ -626,6 +627,111 @@ class FarmerRepository {
     } catch (_) {
       return [];
     }
+  }
+
+  Future<void> cancelGrainSale(String saleId) async {
+    await _client.call(
+      (d) => d.delete('/grain-sales/offers/$saleId'),
+      (_) => null,
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // SELF-REGISTRATION, PASSWORD RESET & CHANGE PASSWORD
+  // ─────────────────────────────────────────────────────────────────────────
+
+  Future<Map<String, dynamic>> sendOtp(
+    String phone, {
+    String purpose = 'registration',
+  }) async {
+    return await _client.call<Map<String, dynamic>>(
+      (d) => d.post(
+        '${AppConstants.rootApiBaseUrl}/auth/send-otp',
+        data: {'phone': phone.trim(), 'purpose': purpose},
+      ),
+      (j) => j is Map ? Map<String, dynamic>.from(j) : <String, dynamic>{},
+    );
+  }
+
+  Future<void> verifyOtp(
+    String phone,
+    String code, {
+    String purpose = 'registration',
+  }) async {
+    await _client.call(
+      (d) => d.post(
+        '${AppConstants.rootApiBaseUrl}/auth/verify-otp',
+        data: {'phone': phone.trim(), 'code': code.trim(), 'purpose': purpose},
+      ),
+      (_) => null,
+    );
+  }
+
+  Future<Map<String, dynamic>> registerFarmer({
+    required String name,
+    required String phone,
+    String? email,
+    required String password,
+    required String otp,
+  }) async {
+    return await _client.call<Map<String, dynamic>>(
+      (d) => d.post(
+        '${AppConstants.rootApiBaseUrl}/auth/register',
+        data: {
+          'name': name.trim(),
+          'phone': phone.trim(),
+          'email': (email != null && email.trim().isNotEmpty) ? email.trim() : null,
+          'password': password,
+          'otp': otp.trim(),
+          'role': 'farmer',
+        },
+      ),
+      (j) => j is Map ? Map<String, dynamic>.from(j) : <String, dynamic>{},
+    );
+  }
+
+  Future<Map<String, dynamic>> forgotPasswordSendOtp(String phone) async {
+    return await _client.call<Map<String, dynamic>>(
+      (d) => d.post(
+        '${AppConstants.rootApiBaseUrl}/auth/forgot-password/send-otp',
+        data: {'phone': phone.trim()},
+      ),
+      (j) => j is Map ? Map<String, dynamic>.from(j) : <String, dynamic>{},
+    );
+  }
+
+  Future<void> forgotPasswordReset({
+    required String phone,
+    required String code,
+    required String newPassword,
+  }) async {
+    await _client.call(
+      (d) => d.post(
+        '${AppConstants.rootApiBaseUrl}/auth/forgot-password/reset',
+        data: {
+          'phone': phone.trim(),
+          'code': code.trim(),
+          'new_password': newPassword,
+        },
+      ),
+      (_) => null,
+    );
+  }
+
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await _client.call(
+      (d) => d.post(
+        '${AppConstants.rootApiBaseUrl}/auth/change-password',
+        data: {
+          'current_password': currentPassword,
+          'new_password': newPassword,
+        },
+      ),
+      (_) => null,
+    );
   }
 
   // ─────────────────────────────────────────────────────────────────────────

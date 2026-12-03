@@ -2044,8 +2044,16 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                                   });
                                   return;
                                 }
-                                Navigator.pop(context);
+                                setSheetState(() => sheetError = null);
                                 await _handleConfirmPurchase();
+                                if (!context.mounted) return;
+                                if (_successInvoice != null) {
+                                  Navigator.pop(context);
+                                } else {
+                                  setSheetState(() {
+                                    sheetError = _error ?? 'Could not place order. Please try again.';
+                                  });
+                                }
                               },
                               icon: const Text('✓', style: TextStyle(fontSize: 14)),
                               label: Text(_purchasing ? context.tr('purchasing') : context.tr('confirm'),
