@@ -436,6 +436,11 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
           : DateTime.now().toIso8601String().split('T')[0],
     );
     final addressController = TextEditingController();
+    final vehicleController = TextEditingController();
+    String? selectedSlotId = warehouseSlotId;
+    List<Map<String, dynamic>> availableSlots = [];
+    bool loadingSlots = false;
+    bool slotsInitialized = false;
     bool isSubmitting = false;
     bool submitted = false;
     bool qtyTouched = false;
@@ -451,6 +456,40 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
       builder: (ctx) {
         return StatefulBuilder(
           builder: (sheetContext, setSheetState) {
+            Future<void> fetchSlotsForDate(dynamic whId, String dateStr) async {
+              setSheetState(() => loadingSlots = true);
+              try {
+                final list = await _repository.getWarehouseSlots(whId, date: dateStr);
+                if (!sheetContext.mounted) return;
+                final active = list.where((s) {
+                  final st = (s['status'] ?? 'active').toString().toLowerCase();
+                  final availB = (s['available_bookings'] as num?)?.toInt() ?? 1;
+                  return st != 'closed' && st != 'full' && availB > 0;
+                }).toList();
+                setSheetState(() {
+                  availableSlots = active;
+                  if (selectedSlotId != null &&
+                      !active.any((s) => s['id']?.toString() == selectedSlotId)) {
+                    selectedSlotId = active.isNotEmpty ? active.first['id']?.toString() : null;
+                  } else if (selectedSlotId == null && active.isNotEmpty) {
+                    selectedSlotId = active.first['id']?.toString();
+                  }
+                  loadingSlots = false;
+                });
+              } catch (_) {
+                if (sheetContext.mounted) {
+                  setSheetState(() {
+                    availableSlots = [];
+                    loadingSlots = false;
+                  });
+                }
+              }
+            }
+
+            if (!slotsInitialized) {
+              slotsInitialized = true;
+              Future.microtask(() => fetchSlotsForDate(selectedWhId, dateController.text.trim()));
+            }
 
             final chosenWh = _warehouses.firstWhere(
               (w) => w['id'].toString() == selectedWhId.toString(),
@@ -653,8 +692,10 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                               if (val != null) {
                                 setSheetState(() {
                                   selectedWhId = val;
+                                  selectedSlotId = null;
                                   sheetError = null;
                                 });
+                                fetchSlotsForDate(val, dateController.text.trim());
                               }
                             },
                           ),
@@ -773,10 +814,13 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                             lastDate: DateTime.now().add(const Duration(days: 90)),
                           );
                           if (picked != null) {
+                            final nextDate = picked.toIso8601String().split('T')[0];
                             setSheetState(() {
-                              dateController.text = picked.toIso8601String().split('T')[0];
+                              dateController.text = nextDate;
+                              selectedSlotId = null;
                               sheetError = null;
                             });
+                            fetchSlotsForDate(selectedWhId, nextDate);
                           }
                         },
                         decoration: InputDecoration(
@@ -802,6 +846,41 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                         ),
                       ],
                       const SizedBox(height: 14),
+
+                      // 4b. Available Time Slot Chips
+                      if (loadingSlots)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 12),
+                          child: LinearProgressIndicator(minHeight: 2, color: AppColors.canopy),
+                        )
+                      else if (availableSlots.isNotEmpty) ...[
+                        Text(
+                          'Available Time Slot',
+                          style: GoogleFonts.manrope(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF475569),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: availableSlots.map((sl) {
+                            final sId = sl['id']?.toString() ?? '';
+                            final label = (sl['slot_time'] ?? '${sl['start_time']} - ${sl['end_time']}').toString();
+                            final leftKg = (sl['available_weight_kg'] as num?)?.toDouble() ?? 0.0;
+                            final isSelected = selectedSlotId == sId;
+                            return ChoiceChip(
+                              label: Text('$label (${(leftKg / 100).toStringAsFixed(0)} Qtl)'),
+                              selected: isSelected,
+                              onSelected: (_) => setSheetState(() => selectedSlotId = isSelected ? null : sId),
+                              selectedColor: const Color(0xFFE7F4EB),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
 
                       // 5. Origin Farm Address
                       Text(
@@ -831,6 +910,23 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                             borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5),
                           ),
                           enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // 5b. Vehicle Number (Optional)
+                      TextField(
+                        controller: vehicleController,
+                        textCapitalization: TextCapitalization.characters,
+                        style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w600),
+                        decoration: InputDecoration(
+                          labelText: 'Vehicle Number (Optional)',
+                          hintText: 'e.g. AP21AB1234',
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                          border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
                             borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5),
                           ),
@@ -894,12 +990,13 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                                     final res = await _repository.bookDeliverySlot(
                                       farmerId: fId,
                                       warehouseId: selectedWhId,
-                                      warehouseSlotId: warehouseSlotId,
+                                      warehouseSlotId: selectedSlotId,
                                       grainType: selectedGrain,
                                       quantityKg: qty,
                                       bookingDate: dateController.text.trim(),
                                       deliveryAddress: addr,
                                       cropId: cropId,
+                                      vehicleNumber: vehicleController.text.trim(),
                                       notes: cropId != null ? '[Crop:$cropId]' : null,
                                     );
 
@@ -1922,18 +2019,16 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                                             initialGrainType: cropType,
                                             initialQuantityKg: (acres > 0 ? acres * 500 : 500),
                                           )
-                                      : null,
+                                      : () => _markCropHarvestReady(crop),
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppColors.forest,
-                                    disabledBackgroundColor: const Color(0xFFE2E8F0),
-                                    foregroundColor: Colors.white,
-                                    disabledForegroundColor: const Color(0xFF64748B),
+                                    backgroundColor: ready ? AppColors.forest : const Color(0xFFE7F4EB),
+                                    foregroundColor: ready ? Colors.white : AppColors.forest,
                                     padding: const EdgeInsets.symmetric(vertical: 8),
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                     elevation: 0,
                                   ),
                                   child: Text(
-                                    ready ? 'Book Harvest Slot' : 'Not Harvest Ready',
+                                    ready ? 'Book Harvest Slot' : 'Mark Harvest Ready',
                                     style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w800),
                                   ),
                                 ),
@@ -2646,12 +2741,24 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 4),
+                  TextButton.icon(
+                    onPressed: _openYieldEstimatorSheet,
+                    icon: const Icon(Icons.calculate_outlined, size: 17, color: AppColors.forest),
+                    label: Text(
+                      'Yield',
+                      style: GoogleFonts.manrope(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.forest,
+                      ),
+                    ),
+                  ),
                   TextButton.icon(
                     onPressed: _openSubmitOfferModal,
                     icon: const Icon(Icons.add_circle_outline, size: 17, color: AppColors.canopy),
                     label: Text(
-                      'Submit Offer',
+                      'Offer',
                       style: GoogleFonts.manrope(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
@@ -2899,6 +3006,174 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
         ),
       ),
     );
+  }
+
+  Future<void> _markCropHarvestReady(Map<String, dynamic> crop) async {
+    final cropId = crop['id']?.toString();
+    if (cropId == null || cropId.isEmpty) return;
+    final today = DateTime.now().toIso8601String().split('T')[0];
+    try {
+      await _repository.updateCrop(
+        cropId: cropId,
+        updates: {
+          'status': 'Harvest',
+          'lifecycle_status': 'harvested',
+          'harvest_date': crop['harvest_date'] ?? today,
+        },
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Crop marked Harvest Ready! You can now book a harvest slot.'),
+            backgroundColor: AppColors.canopy,
+          ),
+        );
+        _loadData();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', '')), backgroundColor: AppColors.alert),
+        );
+      }
+    }
+  }
+
+  Future<void> _openYieldEstimatorSheet() async {
+    String selectedCrop = 'Cotton';
+    String selectedGrade = 'A';
+    final acresController = TextEditingController(text: '5');
+    Map<String, dynamic>? estimate;
+    bool busy = false;
+    String? err;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 20,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Yield & Revenue Estimator',
+                  style: GoogleFonts.fraunces(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.forest),
+                ),
+                const SizedBox(height: 12),
+                if (err != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(10)),
+                    child: Text(err!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                DropdownButtonFormField<String>(
+                  value: selectedCrop,
+                  decoration: const InputDecoration(labelText: 'Crop Type', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: 'Cotton', child: Text('Cotton')),
+                    DropdownMenuItem(value: 'Paddy', child: Text('Paddy / Rice')),
+                    DropdownMenuItem(value: 'Maize', child: Text('Maize')),
+                    DropdownMenuItem(value: 'Groundnut', child: Text('Groundnut')),
+                    DropdownMenuItem(value: 'Chilli', child: Text('Chilli')),
+                    DropdownMenuItem(value: 'Turmeric', child: Text('Turmeric')),
+                  ],
+                  onChanged: (v) => setSheetState(() => selectedCrop = v ?? 'Cotton'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: acresController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Cultivated Area (Acres)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: selectedGrade,
+                  decoration: const InputDecoration(labelText: 'Expected Grade', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: 'A', child: Text('Grade A')),
+                    DropdownMenuItem(value: 'B', child: Text('Grade B')),
+                    DropdownMenuItem(value: 'C', child: Text('Grade C')),
+                  ],
+                  onChanged: (v) => setSheetState(() => selectedGrade = v ?? 'A'),
+                ),
+                const SizedBox(height: 14),
+                ElevatedButton(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final acres = double.tryParse(acresController.text.trim()) ?? 0;
+                          if (acres <= 0) {
+                            setSheetState(() => err = 'Enter cultivated area greater than 0 acres.');
+                            return;
+                          }
+                          setSheetState(() {
+                            busy = true;
+                            err = null;
+                          });
+                          try {
+                            final res = await _repository.getYieldEstimate(
+                              cropType: selectedCrop,
+                              acres: acres,
+                              grade: selectedGrade,
+                            );
+                            setSheetState(() {
+                              estimate = res;
+                              busy = false;
+                            });
+                          } catch (e) {
+                            setSheetState(() {
+                              busy = false;
+                              err = e.toString().replaceFirst('Exception: ', '');
+                            });
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(backgroundColor: AppColors.forest, foregroundColor: Colors.white),
+                  child: Text(busy ? 'Calculating...' : 'Estimate Payout'),
+                ),
+                if (estimate != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE7F4EB),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Expected Yield: ${((estimate!['expected_yield_kg'] as num?)?.toDouble() ?? 0).toStringAsFixed(0)} kg',
+                          style: GoogleFonts.manrope(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppColors.forest),
+                        ),
+                        if (estimate!['estimated_revenue'] != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Estimated Revenue: ₹${NumberFormat('#,##,###').format(((estimate!['estimated_revenue'] as num?)?.toDouble() ?? 0).round())}',
+                            style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.canopyDeep),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    acresController.dispose();
   }
 
   Future<void> _withdrawOffer(String saleId) async {

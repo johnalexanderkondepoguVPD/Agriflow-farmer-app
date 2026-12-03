@@ -76,6 +76,8 @@ class _FakeGrainSalesRepository extends FarmerRepository {
     String? deliveryAddress,
     String? warehouseSlotId,
     String? cropId,
+    String? grainSaleId,
+    String? vehicleNumber,
     String? notes,
   }) async {
     return {

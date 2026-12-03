@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../data/repositories/farmer_repository.dart';
 import '../constants/app_constants.dart';
 
 final localeProvider = StateNotifierProvider<LocaleNotifier, Locale>((ref) {
@@ -23,5 +24,11 @@ class LocaleNotifier extends StateNotifier<Locale> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(AppConstants.keyLanguage, langCode);
     state = Locale(langCode);
+    try {
+      final repo = FarmerRepository();
+      if (await repo.hasValidToken()) {
+        await repo.updateProfile({'preferred_language': langCode});
+      }
+    } catch (_) {}
   }
 }

@@ -206,18 +206,24 @@ class FarmerRepository {
   Future<Map<String, dynamic>> updateProfile(Map<String, dynamic> updates) async {
     const allowedKeys = {
       'name',
+      'alternate_phone',
       'email',
+      'gender',
+      'date_of_birth',
       'farm_name',
       'address',
       'village',
+      'mandal',
       'district',
       'state',
+      'pincode',
       'crop_address',
       'acres_of_land',
       'soil_type',
       'irrigation_type',
       'primary_crop',
       'secondary_crop',
+      'preferred_language',
     };
 
     final payload = <String, dynamic>{};
@@ -254,6 +260,21 @@ class FarmerRepository {
       (d) => d.post('/profile/bank-request', data: payload),
       (_) => null,
     );
+  }
+
+  Future<List<Map<String, dynamic>>> getBankRequests({
+    int page = 1,
+    int pageSize = 10,
+  }) async {
+    try {
+      final pageRes = await _client.page<Map<String, dynamic>>(
+        (d) => d.get('/profile/bank-requests', queryParameters: {'page': page, 'page_size': pageSize}),
+        (item) => item,
+      );
+      return pageRes.items;
+    } catch (_) {
+      return [];
+    }
   }
 
   Future<Map<String, dynamic>> requestPersonalChange({
@@ -360,8 +381,14 @@ class FarmerRepository {
       'payment_method': 'warehouse',
     };
 
+    final idempotencyKey =
+        '${DateTime.now().microsecondsSinceEpoch}-${seedId.hashCode}';
     final res = await _client.call<Map<String, dynamic>>(
-      (d) => d.post('/seeds/purchase', data: payload),
+      (d) => d.post(
+        '/seeds/purchase',
+        data: payload,
+        options: Options(headers: {'Idempotency-Key': idempotencyKey}),
+      ),
       (j) => Map<String, dynamic>.from(j as Map),
     );
 
@@ -457,12 +484,15 @@ class FarmerRepository {
         : res;
   }
 
-  Future<void> updateCrop({
+  Future<Map<String, dynamic>> updateCrop({
     required dynamic cropId,
     required Map<String, dynamic> updates,
   }) async {
-    // SSS-007: Crops are read-only / immutable once registered
-    throw UnsupportedError('Crop modification/deletion is restricted for farmers.');
+    final res = await _client.call<Map<String, dynamic>>(
+      (d) => d.patch('/crops/$cropId', data: updates),
+      (j) => Map<String, dynamic>.from(j as Map),
+    );
+    return res;
   }
 
   Future<void> deleteCrop(dynamic cropId, {required String reason}) async {
@@ -539,6 +569,8 @@ class FarmerRepository {
     String? deliveryAddress,
     String? warehouseSlotId,
     String? cropId,
+    String? grainSaleId,
+    String? vehicleNumber,
     String? notes,
   }) async {
     final slotId = warehouseSlotId?.toString().trim();
@@ -547,10 +579,13 @@ class FarmerRepository {
       'warehouse_id': warehouseId.toString(),
       if (slotId != null && slotId.isNotEmpty) 'warehouse_slot_id': slotId,
       if (cropId != null && cropId.trim().isNotEmpty) 'crop_id': cropId.trim(),
+      if (grainSaleId != null && grainSaleId.trim().isNotEmpty) 'grain_sale_id': grainSaleId.trim(),
       'grain_type': grainType,
       'quantity_kg': quantityKg,
       'booking_date': bookingDate,
       'delivery_address': (deliveryAddress ?? '').trim(),
+      if (vehicleNumber != null && vehicleNumber.trim().isNotEmpty)
+        'vehicle_number': vehicleNumber.trim().toUpperCase(),
       if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
     };
 
@@ -638,6 +673,42 @@ class FarmerRepository {
       (d) => d.delete('/grain-sales/offers/$saleId'),
       (_) => null,
     );
+  }
+
+  Future<Map<String, dynamic>> getYieldEstimate({
+    required String cropType,
+    required double acres,
+    String grade = 'A',
+  }) async {
+    return await _client.call<Map<String, dynamic>>(
+      (d) => d.get(
+        '/grain-sales/yield-estimate',
+        queryParameters: {'crop_type': cropType, 'acres': acres, 'grade': grade},
+      ),
+      (j) => Map<String, dynamic>.from(j as Map),
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getMarketRateHistory({
+    String? cropType,
+    String? grade,
+    int days = 30,
+  }) async {
+    try {
+      return await _client.call<List<Map<String, dynamic>>>(
+        (d) => d.get(
+          '/market-rates/history',
+          queryParameters: {
+            if (cropType != null && cropType.isNotEmpty) 'crop_type': cropType,
+            if (grade != null && grade.isNotEmpty) 'grade': grade,
+            'days': days,
+          },
+        ),
+        (j) => (j as List).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+      );
+    } catch (_) {
+      return [];
+    }
   }
 
   // ─────────────────────────────────────────────────────────────────────────

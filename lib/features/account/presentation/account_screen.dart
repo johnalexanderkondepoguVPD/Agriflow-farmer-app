@@ -3457,6 +3457,12 @@ class _AccountScreenState extends State<AccountScreen> {
               ),
               const Divider(color: Color(0xFFE2E8F0), height: 1),
               buildMenuItem(
+                emoji: '🔑',
+                title: 'Change Password',
+                onTap: _openChangePasswordSheet,
+              ),
+              const Divider(color: Color(0xFFE2E8F0), height: 1),
+              buildMenuItem(
                 emoji: '🚪',
                 title: context.tr('logOut'),
                 titleColor: AppColors.alert,
@@ -3497,6 +3503,120 @@ class _AccountScreenState extends State<AccountScreen> {
         ),
       ],
     );
+  }
+
+  Future<void> _openChangePasswordSheet() async {
+    final currentCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    bool busy = false;
+    String? err;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 20,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Change Account Password',
+                  style: GoogleFonts.fraunces(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.forest),
+                ),
+                const SizedBox(height: 12),
+                if (err != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(10)),
+                    child: Text(err!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                TextField(
+                  controller: currentCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'Current Password', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: newCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'New Password (8+ chars, letter & digit)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: confirmCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'Confirm New Password', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final cur = currentCtrl.text;
+                          final nw = newCtrl.text;
+                          if (cur.isEmpty) {
+                            setSheetState(() => err = 'Enter your current password.');
+                            return;
+                          }
+                          if (nw.length < 8 || !RegExp(r'[A-Za-z]').hasMatch(nw) || !RegExp(r'\d').hasMatch(nw)) {
+                            setSheetState(() => err = 'New password must be 8+ chars with at least one letter and one number.');
+                            return;
+                          }
+                          if (nw == cur) {
+                            setSheetState(() => err = 'New password must be different from current password.');
+                            return;
+                          }
+                          if (nw != confirmCtrl.text) {
+                            setSheetState(() => err = 'Passwords do not match.');
+                            return;
+                          }
+                          setSheetState(() {
+                            busy = true;
+                            err = null;
+                          });
+                          try {
+                            await _repository.changePassword(currentPassword: cur, newPassword: nw);
+                            if (!ctx.mounted) return;
+                            Navigator.pop(ctx);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Password changed successfully.'),
+                                  backgroundColor: AppColors.canopy,
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            setSheetState(() {
+                              busy = false;
+                              err = e.toString().replaceFirst('Exception: ', '');
+                            });
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(backgroundColor: AppColors.forest, foregroundColor: Colors.white),
+                  child: Text(busy ? 'Updating...' : 'Update Password'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    currentCtrl.dispose();
+    newCtrl.dispose();
+    confirmCtrl.dispose();
   }
 
   @override
