@@ -43,6 +43,27 @@ class _FakeGrainSalesRepository extends FarmerRepository {
   Future<List<Map<String, dynamic>>> getMarketRates() async => [];
 
   @override
+  Future<List<Map<String, dynamic>>> getGrainSales([dynamic farmerId]) async => [];
+
+  @override
+  Future<List<Map<String, dynamic>>> getSeeds({
+    String? q,
+    String? cropType,
+    double? minPrice,
+    double? maxPrice,
+    String? warehouseId,
+    bool inStockOnly = false,
+  }) async =>
+      [];
+
+  @override
+  Future<List<Map<String, dynamic>>> getWarehouseSlots(
+    dynamic warehouseId, {
+    String? date,
+  }) async =>
+      [];
+
+  @override
   Future<Map<String, dynamic>> bookDeliverySlot({
     dynamic farmerId,
     required dynamic warehouseId,

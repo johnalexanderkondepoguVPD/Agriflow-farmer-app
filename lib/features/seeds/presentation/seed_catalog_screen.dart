@@ -5,6 +5,7 @@ import '../../../core/localization/app_localizations.dart';
 import '../../../core/localization/crop_translation_helper.dart';
 import '../../../core/services/connectivity_service.dart';
 import '../../../core/services/invoice_pdf_service.dart';
+import '../../../core/utils/form_validators.dart';
 import '../../../data/repositories/farmer_repository.dart';
 
 /// SeedCatalogScreen — Phase 2 migration from FarmerSeeds.jsx.
@@ -293,9 +294,22 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
   }
 
   // ── Quantity helpers ─────────────────────────────────────────────────
+  int _maxOrderQtyForSeed(String seedId) {
+    final seed = _seeds.firstWhere(
+      (s) => s['id']?.toString() == seedId,
+      orElse: () => const <String, dynamic>{},
+    );
+    final stockNum = (seed['stock_kg'] ?? seed['stock']) as num?;
+    if (stockNum == null) return 50;
+    final available = stockNum.toInt();
+    if (available <= 0) return 1;
+    return available.clamp(1, 50);
+  }
+
   void _handleQtyChange(String seedId, int delta) {
     final current = _quantities[seedId] ?? 1;
-    final next = (current + delta).clamp(1, 50);
+    final maxAllowed = _maxOrderQtyForSeed(seedId);
+    final next = (current + delta).clamp(1, maxAllowed);
     setState(() => _quantities[seedId] = next);
   }
 
@@ -317,8 +331,18 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
       final farmerId = profile['farmer_id']?.toString() ?? '';
 
       final selectedWh = _warehouses.firstWhere(
-        (w) => w['name'] == _warehouse,
-        orElse: () => {},
+        (w) => (w['name'] as String? ?? '').trim().toLowerCase() == _warehouse.trim().toLowerCase(),
+        orElse: () {
+          final seedWhs = (seedObj['seed_warehouses'] ?? seedObj['warehouses']) as List? ?? const [];
+          for (final sw in seedWhs) {
+            final whMap = sw is Map ? (sw['warehouse'] as Map<String, dynamic>? ?? Map<String, dynamic>.from(sw)) : null;
+            final n = (whMap?['name'] ?? '').toString().trim().toLowerCase();
+            if (n == _warehouse.trim().toLowerCase() && whMap != null) {
+              return whMap;
+            }
+          }
+          return {};
+        },
       );
       final warehouseId = selectedWh['id']?.toString();
 
@@ -431,14 +455,25 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
 
       // Filter Sheet: Warehouse
       if (_filterWarehouse != null && _filterWarehouse!.isNotEmpty && _filterWarehouse != 'All warehouses') {
-        final whList = s['seed_warehouses'] as List?;
+        final targetWh = _filterWarehouse!.trim().toLowerCase();
+        final whList = (s['seed_warehouses'] ?? s['warehouses']) as List?;
         if (whList != null && whList.isNotEmpty) {
           final matchedWh = whList.any((sw) {
-            final whMap = sw['warehouse'] as Map<String, dynamic>?;
-            final whName = whMap?['name'] ?? sw['warehouse_name'] ?? '';
-            return whName.toString().toLowerCase() == _filterWarehouse!.toLowerCase();
+            final whMap = sw is Map ? (sw['warehouse'] as Map<String, dynamic>? ?? sw) : null;
+            final whName = whMap?['name'] ?? (sw is Map ? sw['warehouse_name'] : null) ?? '';
+            return whName.toString().trim().toLowerCase() == targetWh;
           });
           if (!matchedWh) return false;
+        } else {
+          final singleWhId = s['warehouse_id']?.toString();
+          if (singleWhId != null && singleWhId.isNotEmpty && _warehouses.isNotEmpty) {
+            final targetObj = _warehouses.where(
+              (w) => (w['name'] as String? ?? '').trim().toLowerCase() == targetWh,
+            );
+            if (targetObj.isNotEmpty && targetObj.first['id']?.toString() != singleWhId) {
+              return false;
+            }
+          }
         }
       }
 
@@ -1018,6 +1053,13 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                                     _filterCropType = tempCropType;
                                     _filterWarehouse = tempWarehouse;
                                     _filterInStockOnly = tempInStock;
+                                    if (tempWarehouse != null &&
+                                        tempWarehouse!.trim().isNotEmpty &&
+                                        tempWarehouse != 'All warehouses') {
+                                      _warehouse = tempWarehouse!.trim();
+                                    } else if (_warehouses.isNotEmpty) {
+                                      _warehouse = (_warehouses.first['name'] as String? ?? _warehouse).trim();
+                                    }
                                   });
                                   Navigator.pop(sheetCtx);
                                 },
@@ -1612,10 +1654,76 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
   // ── Purchase Sheet (FarmerSeeds.jsx lines 630–891) ─────────────────────
   void _openPurchaseSheet(Map<String, dynamic> seed) {
     final seedId = seed['id']?.toString() ?? '';
+    final stockNum = (seed['stock_kg'] ?? seed['stock']) as num?;
+    final availableStock = stockNum?.toInt();
+    final maxOrderQty = (availableStock != null && availableStock > 0)
+        ? availableStock.clamp(1, 50)
+        : 50;
+    String? sheetError;
+    bool submitted = false;
+
+    final seedWhRaw = (seed['seed_warehouses'] ?? seed['warehouses']) as List?;
+    final seedWhNames = <String>[];
+    if (seedWhRaw != null) {
+      for (final sw in seedWhRaw) {
+        final whMap = sw is Map ? (sw['warehouse'] as Map<String, dynamic>? ?? sw) : null;
+        final whName = (whMap?['name'] ?? (sw is Map ? sw['warehouse_name'] : null) ?? '').toString().trim();
+        if (whName.isNotEmpty && !seedWhNames.contains(whName)) {
+          seedWhNames.add(whName);
+        }
+      }
+    }
+    final allWhNames = _warehouses
+        .map((w) => (w['name'] as String? ?? '').trim())
+        .where((n) => n.isNotEmpty)
+        .toSet()
+        .toList();
+    final List<String> dropdownWarehouses = seedWhNames.isNotEmpty
+        ? seedWhNames
+        : (allWhNames.isNotEmpty
+            ? allWhNames
+            : <String>[
+                'Kurnool Central Warehouse Hub',
+                'Nandyal Agri Storage Facility',
+                'Adoni Grain Terminal',
+              ]);
+
+    String preferredWarehouse = _warehouse.trim();
+    if (_filterWarehouse != null &&
+        _filterWarehouse!.trim().isNotEmpty &&
+        _filterWarehouse != 'All warehouses') {
+      final filterLower = _filterWarehouse!.trim().toLowerCase();
+      final exactMatch = dropdownWarehouses.where((w) => w.toLowerCase() == filterLower);
+      if (exactMatch.isNotEmpty) {
+        preferredWarehouse = exactMatch.first;
+      } else {
+        dropdownWarehouses.insert(0, _filterWarehouse!.trim());
+        preferredWarehouse = _filterWarehouse!.trim();
+      }
+    } else if (!dropdownWarehouses.contains(preferredWarehouse) && dropdownWarehouses.isNotEmpty) {
+      final primaryWhId = seed['warehouse_id']?.toString();
+      if (primaryWhId != null && primaryWhId.isNotEmpty && seedWhRaw != null) {
+        for (final sw in seedWhRaw) {
+          final whMap = sw is Map ? (sw['warehouse'] as Map<String, dynamic>? ?? sw) : null;
+          if (whMap?['id']?.toString() == primaryWhId) {
+            final matched = (whMap?['name'] ?? '').toString().trim();
+            if (matched.isNotEmpty) {
+              preferredWarehouse = matched;
+              break;
+            }
+          }
+        }
+      }
+      if (!dropdownWarehouses.contains(preferredWarehouse)) {
+        preferredWarehouse = dropdownWarehouses.first;
+      }
+    }
+
     setState(() {
       _selectedSeed = seed;
       _grade = 'A';
-      _quantities[seedId] = (_quantities[seedId] ?? 1).clamp(1, 50);
+      _warehouse = preferredWarehouse;
+      _quantities[seedId] = (_quantities[seedId] ?? 1).clamp(1, maxOrderQty);
     });
 
     showModalBottomSheet(
@@ -1628,6 +1736,16 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
           final qty = _quantities[seedId] ?? 1;
           final unitPrice = _getGradeUnitPrice(seed, _grade);
           final total = qty * unitPrice;
+          final qtyError = FormValidators.validateSeedQuantity(
+            quantityKg: qty,
+            availableStockKg: availableStock,
+          );
+          final dateError = FormValidators.validateFutureOrTodayDate(
+            _pickupDate,
+            fieldLabel: 'Pickup date',
+          );
+          final warehouseError =
+              _warehouse.trim().isEmpty ? 'Please select a pickup warehouse.' : null;
 
           return Padding(
             padding: EdgeInsets.only(
@@ -1666,30 +1784,71 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
+
+                  if (sheetError != null) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFFCA5A5), width: 1.5),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline_rounded, color: Color(0xFFDC2626), size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              sheetError!,
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF991B1B)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
 
                   // Quantity (FarmerSeeds.jsx lines 691–728)
                   _sheetLabel('Quantity (kg) *'),
                   const SizedBox(height: 8),
                   Container(
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE1E8D8))),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: qtyError != null ? const Color(0xFFDC2626) : const Color(0xFFE1E8D8),
+                      ),
+                    ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         _qtyButton('-', () {
                           _handleQtyChange(seedId, -1);
-                          setSheetState(() {});
+                          setSheetState(() => sheetError = null);
                         }),
                         Text('${_quantities[seedId] ?? 1}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF1C2A21))),
                         _qtyButton('+', () {
                           _handleQtyChange(seedId, 1);
-                          setSheetState(() {});
+                          setSheetState(() => sheetError = null);
                         }),
                       ],
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Text(context.tr('maxQtyHint'), style: const TextStyle(fontSize: 11.5, color: Color(0xFF657268))),
+                  Text(
+                    qtyError ??
+                        (availableStock != null && availableStock < 50
+                            ? '${context.tr('maxQtyHint')} • $availableStock kg available'
+                            : context.tr('maxQtyHint')),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: qtyError != null ? FontWeight.w700 : FontWeight.w500,
+                      color: qtyError != null ? const Color(0xFFDC2626) : const Color(0xFF657268),
+                    ),
+                  ),
                   const SizedBox(height: 16),
 
                   // Crop Grade (FarmerSeeds.jsx lines 730–762)
@@ -1752,7 +1911,7 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                       );
                       if (picked != null) {
                         setState(() => _pickupDate = picked.toIso8601String().split('T')[0]);
-                        setSheetState(() {});
+                        setSheetState(() => sheetError = null);
                       }
                     },
                     child: Container(
@@ -1761,7 +1920,9 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0xFFE1E8D8)),
+                        border: Border.all(
+                          color: (submitted && dateError != null) ? const Color(0xFFDC2626) : const Color(0xFFE1E8D8),
+                        ),
                       ),
                       child: Row(
                         children: [
@@ -1772,6 +1933,10 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                       ),
                     ),
                   ),
+                  if (submitted && dateError != null) ...[
+                    const SizedBox(height: 4),
+                    Text(dateError, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
+                  ],
                   const SizedBox(height: 16),
 
                   // Warehouse (FarmerSeeds.jsx lines 787–813)
@@ -1783,30 +1948,34 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE1E8D8)),
+                      border: Border.all(
+                        color: (submitted && warehouseError != null) ? const Color(0xFFDC2626) : const Color(0xFFE1E8D8),
+                      ),
                     ),
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
-                        value: _warehouse.isNotEmpty ? _warehouse : null,
+                        value: dropdownWarehouses.contains(_warehouse) ? _warehouse : null,
                         hint: const Text('Select warehouse'),
                         isExpanded: true,
-                        items: [
-                          if (_warehouses.isEmpty) ...[
-                            const DropdownMenuItem(value: 'Kurnool Central Warehouse Hub', child: Text('Kurnool Central Warehouse Hub')),
-                            const DropdownMenuItem(value: 'Nandyal Agri Storage Facility', child: Text('Nandyal Agri Storage Facility')),
-                            const DropdownMenuItem(value: 'Adoni Grain Terminal', child: Text('Adoni Grain Terminal')),
-                          ] else
-                            ..._warehouses.map((w) => DropdownMenuItem(
-                              value: w['name'] as String? ?? '',
-                              child: Text(w['name'] as String? ?? ''),
-                            )),
-                        ],
+                        items: dropdownWarehouses
+                            .map((whName) => DropdownMenuItem<String>(
+                                  value: whName,
+                                  child: Text(whName, overflow: TextOverflow.ellipsis),
+                                ))
+                            .toList(),
                         onChanged: (val) {
-                          if (val != null) { setState(() => _warehouse = val); setSheetState(() {}); }
+                          if (val != null) {
+                            setState(() => _warehouse = val);
+                            setSheetState(() => sheetError = null);
+                          }
                         },
                       ),
                     ),
                   ),
+                  if (submitted && warehouseError != null) ...[
+                    const SizedBox(height: 4),
+                    Text(warehouseError, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFFDC2626))),
+                  ],
                   const SizedBox(height: 16),
 
                   // Payment method card (FarmerSeeds.jsx lines 816–834)
@@ -1831,48 +2000,68 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                   const SizedBox(height: 20),
 
                   // Bottom action row (FarmerSeeds.jsx lines 836–888)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(context.tr('totalAmount'), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF657268))),
-                          Text('₹${total.toStringAsFixed(2)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF1C2A21))),
-                        ],
-                      ),
-                      Row(
-                        children: [
-                          OutlinedButton(
-                            onPressed: () { Navigator.pop(context); setState(() => _selectedSeed = null); },
-                            style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: Color(0xFFE1E8D8)),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                              foregroundColor: const Color(0xFF1C2A21),
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(context.tr('totalAmount'), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF657268))),
+                            Text('₹${total.toStringAsFixed(2)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF1C2A21))),
+                          ],
+                        ),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton(
+                              onPressed: () { Navigator.pop(context); setState(() => _selectedSeed = null); },
+                              style: OutlinedButton.styleFrom(
+                                side: const BorderSide(color: Color(0xFFE1E8D8)),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                                foregroundColor: const Color(0xFF1C2A21),
+                              ),
+                              child: Text(context.tr('cancel'), style: const TextStyle(fontWeight: FontWeight.w800)),
                             ),
-                            child: Text(context.tr('cancel'), style: const TextStyle(fontWeight: FontWeight.w800)),
-                          ),
-                          const SizedBox(width: 10),
-                          ElevatedButton.icon(
-                            onPressed: _purchasing ? null : () async {
-                              Navigator.pop(context);
-                              await _handleConfirmPurchase();
-                            },
-                            icon: const Text('✓', style: TextStyle(fontSize: 14)),
-                            label: Text(_purchasing ? context.tr('purchasing') : context.tr('confirm'),
-                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF1B4D3E),
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                              elevation: 0,
+                            ElevatedButton.icon(
+                              onPressed: _purchasing ? null : () async {
+                                final validationErr = FormValidators.validateSeedPurchase(
+                                  quantityKg: qty,
+                                  availableStockKg: availableStock,
+                                  pickupDate: _pickupDate,
+                                  warehouse: _warehouse,
+                                );
+                                if (validationErr != null) {
+                                  setSheetState(() {
+                                    submitted = true;
+                                    sheetError = validationErr;
+                                  });
+                                  return;
+                                }
+                                Navigator.pop(context);
+                                await _handleConfirmPurchase();
+                              },
+                              icon: const Text('✓', style: TextStyle(fontSize: 14)),
+                              label: Text(_purchasing ? context.tr('purchasing') : context.tr('confirm'),
+                                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF1B4D3E),
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                                elevation: 0,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -2061,24 +2250,31 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            ClipOval(
-                              child: Image.asset(
-                                'assets/images/logo.jpeg',
-                                width: 38,
-                                height: 38,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => const Icon(Icons.eco, size: 38, color: Color(0xFF2E7D5B)),
+                        Expanded(
+                          child: Row(
+                            children: [
+                              ClipOval(
+                                child: Image.asset(
+                                  'assets/images/logo.jpeg',
+                                  width: 38,
+                                  height: 38,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const Icon(Icons.eco, size: 38, color: Color(0xFF2E7D5B)),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 10),
-                            const Text(
-                              'Sri Siva Sai Seeds',
-                              style: TextStyle(fontFamily: 'Fraunces', fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF15302A)),
-                            ),
-                          ],
+                              const SizedBox(width: 10),
+                              const Flexible(
+                                child: Text(
+                                  'Sri Siva Sai Seeds',
+                                  style: TextStyle(fontFamily: 'Fraunces', fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF15302A)),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         const Text(
                           'INVOICE',
                           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF15302A), letterSpacing: 1),
@@ -2090,28 +2286,30 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                     const SizedBox(height: 16),
 
                     // 2-column details grid
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: _invoiceDetailBox(
-                            context.tr('invoiceNumber'),
-                            invoiceNumber,
-                            context.tr('date'),
-                            dateStr,
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: _invoiceDetailBox(
+                              context.tr('invoiceNumber'),
+                              invoiceNumber,
+                              context.tr('date'),
+                              dateStr,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _invoiceDetailBox(
-                            context.tr('paymentStatus'),
-                            paymentStatus,
-                            context.tr('totalAmountDue'),
-                            '₹${totalAmount.toStringAsFixed(2)}',
-                            isStatus: true,
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _invoiceDetailBox(
+                              context.tr('paymentStatus'),
+                              paymentStatus,
+                              context.tr('totalAmountDue'),
+                              '₹${totalAmount.toStringAsFixed(2)}',
+                              isStatus: true,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 20),
                     const Divider(color: Color(0xFFE1E8D8), height: 1),
@@ -2160,28 +2358,35 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () async {
-                      await InvoicePdfService.generateAndOpenInvoicePdf(
-                        context: context,
-                        invoiceData: inv,
-                      );
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.file_download_outlined, color: Color(0xFFD9704C), size: 22),
-                          const SizedBox(width: 8),
-                          Text(
-                            context.tr('download'),
-                            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: Color(0xFF1C2A21)),
-                          ),
-                        ],
+                  Flexible(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () async {
+                        await InvoicePdfService.generateAndOpenInvoicePdf(
+                          context: context,
+                          invoiceData: inv,
+                        );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.file_download_outlined, color: Color(0xFFD9704C), size: 22),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                context.tr('download'),
+                                style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: Color(0xFF1C2A21)),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
+                  const SizedBox(width: 12),
                   ElevatedButton(
                     onPressed: () => setState(() => _successInvoice = null),
                     style: ElevatedButton.styleFrom(
@@ -2221,15 +2426,19 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
           Text(label1, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF657268), letterSpacing: 0.5)),
           const SizedBox(height: 4),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                val1.toUpperCase(),
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                  color: isStatus
-                      ? (isPaid ? const Color(0xFF2E7D32) : const Color(0xFFE65100))
-                      : const Color(0xFF1C2A21),
+              Flexible(
+                child: Text(
+                  val1.toUpperCase(),
+                  softWrap: true,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: isStatus
+                        ? (isPaid ? const Color(0xFF2E7D32) : const Color(0xFFE65100))
+                        : const Color(0xFF1C2A21),
+                  ),
                 ),
               ),
               if (isStatus && isPaid) ...[

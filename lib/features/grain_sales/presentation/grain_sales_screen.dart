@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/localization/crop_translation_helper.dart';
 import '../../../core/services/connectivity_service.dart';
+import '../../../core/utils/form_validators.dart';
 import '../../../core/widgets/warehouse_icon.dart';
 import '../../../data/repositories/farmer_repository.dart';
 
@@ -80,6 +82,8 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
   List<Map<String, dynamic>> _warehouses = [];
   List<Map<String, dynamic>> _bookings = [];
   List<Map<String, dynamic>> _marketRates = [];
+  List<Map<String, dynamic>> _grainSales = [];
+  List<Map<String, dynamic>> _seeds = [];
 
   bool _isLoading = true;
   bool _isRetrying = false;
@@ -88,6 +92,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
 
   String _searchTerm = '';
   bool _showAllBookings = false;
+  String _bookingStatusFilter = 'All';
 
   // Warehouse Filter state
   String? _filterDistrict;
@@ -152,18 +157,24 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
       final warehousesFuture = _repository.getWarehouses();
       final bookingsFuture = _repository.getBookingSlots().catchError((_) => <Map<String, dynamic>>[]);
       final marketRatesFuture = _repository.getMarketRates().catchError((_) => <Map<String, dynamic>>[]);
+      final grainSalesFuture = _repository.getGrainSales().catchError((_) => <Map<String, dynamic>>[]);
+      final seedsFuture = _repository.getSeeds().catchError((_) => <Map<String, dynamic>>[]);
 
       final results = await Future.wait([
         profileFuture,
         warehousesFuture,
         bookingsFuture,
         marketRatesFuture,
+        grainSalesFuture,
+        seedsFuture,
       ]);
 
       final profile = results[0] as Map<String, dynamic>?;
       final warehousesData = results[1] as List<Map<String, dynamic>>;
       final bookingsData = results[2] as List<Map<String, dynamic>>;
       final marketRatesData = results[3] as List<Map<String, dynamic>>;
+      final grainSalesData = results[4] as List<Map<String, dynamic>>;
+      final seedsData = results[5] as List<Map<String, dynamic>>;
 
       if (profile != null && profile['farmer_id'] != null) {
         _farmerId = profile['farmer_id']?.toString();
@@ -174,6 +185,8 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
           _warehouses = warehousesData;
           _bookings = bookingsData;
           _marketRates = marketRatesData;
+          _grainSales = grainSalesData;
+          _seeds = seedsData;
           _isLoading = false;
           _isRetrying = false;
           _errorMessage = null; // Stale error cleared on success!
@@ -218,7 +231,147 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
     }).toList();
   }
 
-  void _openBookingModal({dynamic warehouseId}) {
+  Map<String, dynamic>? _bookingWarehouse(Map<String, dynamic> slot) {
+    final raw = slot['warehouse'] ?? slot['warehouses'];
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    return null;
+  }
+
+  bool _isBookingCancelable(Map<String, dynamic> slot) {
+    final status = (slot['status']?.toString() ?? '').trim().toLowerCase();
+    return status == 'pending' || status == 'confirmed';
+  }
+
+  List<Map<String, dynamic>> get _sortedFilteredBookings {
+    final filtered = _bookings.where((b) {
+      if (_bookingStatusFilter == 'Active') {
+        return _isBookingCancelable(b);
+      }
+      if (_bookingStatusFilter == 'Closed') {
+        return !_isBookingCancelable(b);
+      }
+      return true;
+    }).toList();
+
+    filtered.sort((a, b) {
+      final aActive = _isBookingCancelable(a) ? 0 : 1;
+      final bActive = _isBookingCancelable(b) ? 0 : 1;
+      if (aActive != bActive) return aActive.compareTo(bActive);
+      final aDate = (a['created_at'] ?? a['booking_date'] ?? '').toString();
+      final bDate = (b['created_at'] ?? b['booking_date'] ?? '').toString();
+      return bDate.compareTo(aDate);
+    });
+    return filtered;
+  }
+
+  List<String> _acceptedCropsForWarehouse(Map<String, dynamic> wh) {
+    final crops = <String>[];
+    void addUnique(dynamic raw) {
+      final cleaned = raw?.toString().trim() ?? '';
+      if (cleaned.isEmpty) return;
+      if (cleaned.toLowerCase().startsWith('qa-')) return;
+      if (!crops.any((c) => c.toLowerCase() == cleaned.toLowerCase())) {
+        crops.add(cleaned);
+      }
+    }
+
+    final explicit = wh['accepted_crops'] ?? wh['supported_crops'] ?? wh['crops'] ?? wh['grains'];
+    if (explicit is List) {
+      for (final item in explicit) {
+        addUnique(item);
+      }
+    }
+
+    final whId = wh['id']?.toString() ?? '';
+    if (whId.isNotEmpty) {
+      for (final s in _seeds) {
+        final singleId = s['warehouse_id']?.toString();
+        final multiIds = (s['warehouse_ids'] as List?)?.map((e) => e.toString()).toList() ?? const <String>[];
+        final whObjs = (s['warehouses'] as List?) ?? const [];
+        final matchesWh = singleId == whId ||
+            multiIds.contains(whId) ||
+            whObjs.any((w) => w is Map && w['id']?.toString() == whId);
+        if (matchesWh) {
+          final ct = (s['crop_type']?.toString() ?? '').trim();
+          if (ct.isNotEmpty && ct.length >= 2) {
+            addUnique(ct);
+          }
+        }
+      }
+
+      for (final b in _bookings) {
+        final bWhId = _bookingWarehouse(b)?['id']?.toString() ?? b['warehouse_id']?.toString();
+        if (bWhId == whId) {
+          addUnique(b['grain_type']);
+        }
+      }
+    }
+
+    for (final rate in _marketRates) {
+      addUnique(rate['crop_type']);
+    }
+
+    return crops;
+  }
+
+  Future<void> _confirmAndCancelBooking(
+    Map<String, dynamic> slot, {
+    BuildContext? parentDialogContext,
+  }) async {
+    final confirm = await showDialog<bool>(
+      context: parentDialogContext ?? context,
+      builder: (dCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('Cancel Booking'),
+        content: const Text('Are you sure you want to cancel this delivery slot? Reserved capacity will be released back to the warehouse.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('No'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Yes, Cancel', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    if (parentDialogContext != null && parentDialogContext.mounted) {
+      Navigator.pop(parentDialogContext);
+    }
+
+    try {
+      await _repository.cancelBookingSlot(slot['id']);
+      await _loadData();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Booking slot cancelled.'),
+            backgroundColor: AppColors.canopy,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        final msg = e.toString().replaceFirst('Exception: ', '').replaceFirst('ApiException: ', '').trim();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg.isNotEmpty ? msg : 'Failed to cancel booking slot.'),
+            backgroundColor: AppColors.alert,
+          ),
+        );
+      }
+    }
+  }
+
+  void _openBookingModal({
+    dynamic warehouseId,
+    String? initialDate,
+    String? warehouseSlotId,
+  }) {
     if (_warehouses.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -233,10 +386,15 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
     String selectedGrain = 'Cotton (Kapus)';
     final qtyController = TextEditingController();
     final dateController = TextEditingController(
-      text: DateTime.now().toIso8601String().split('T')[0],
+      text: (initialDate != null && initialDate.isNotEmpty)
+          ? initialDate
+          : DateTime.now().toIso8601String().split('T')[0],
     );
     final addressController = TextEditingController();
     bool isSubmitting = false;
+    bool submitted = false;
+    bool qtyTouched = false;
+    bool addressTouched = false;
     String? sheetError;
     showModalBottomSheet(
       context: context,
@@ -262,13 +420,30 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
             final isQtyExceeded = requestedKg > availableKg;
 
             final hasActiveBooking = _bookings.any((b) {
-              final bWhId = b['warehouse']?['id']?.toString() ?? b['warehouse_id']?.toString();
+              final bWhId = _bookingWarehouse(b)?['id']?.toString() ?? b['warehouse_id']?.toString();
               final bDate = b['booking_date']?.toString();
-              final bStatus = (b['status']?.toString() ?? '').toLowerCase();
               return bWhId == selectedWhId.toString() &&
                   bDate == dateController.text.trim() &&
-                  (bStatus == 'pending' || bStatus == 'confirmed');
+                  _isBookingCancelable(b);
             });
+
+            final qtyFieldError = isQtyExceeded
+                ? 'Only $availableQtl Qtl (${availableKg.toStringAsFixed(0)} kg) currently available in this warehouse.'
+                : ((submitted || qtyTouched)
+                    ? FormValidators.validateWarehouseBookingQty(
+                        raw: qtyController.text,
+                        availableCapacityKg: availableKg,
+                      )
+                    : null);
+            final dateFieldError = submitted
+                ? FormValidators.validateFutureOrTodayDate(
+                    dateController.text,
+                    fieldLabel: 'Delivery date',
+                  )
+                : null;
+            final addressFieldError = (submitted || addressTouched)
+                ? FormValidators.validateOriginFarmAddress(addressController.text)
+                : null;
 
             return SafeArea(
               top: true,
@@ -503,34 +678,32 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                         controller: qtyController,
                         keyboardType: TextInputType.number,
                         style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w600),
-                        onChanged: (_) => setSheetState(() => sheetError = null),
+                        onChanged: (_) => setSheetState(() {
+                          qtyTouched = true;
+                          sheetError = null;
+                        }),
                         decoration: InputDecoration(
                           hintText: 'Enter quantity in kg',
                           hintStyle: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w400, color: const Color(0xFF94A3B8)),
+                          errorText: qtyFieldError,
+                          errorMaxLines: 2,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
                             borderSide: BorderSide(
-                              color: isQtyExceeded ? const Color(0xFFDC2626) : const Color(0xFFCBD5E1),
+                              color: qtyFieldError != null ? const Color(0xFFDC2626) : const Color(0xFFCBD5E1),
                               width: 1.5,
                             ),
                           ),
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
                             borderSide: BorderSide(
-                              color: isQtyExceeded ? const Color(0xFFDC2626) : const Color(0xFFCBD5E1),
+                              color: qtyFieldError != null ? const Color(0xFFDC2626) : const Color(0xFFCBD5E1),
                               width: 1.5,
                             ),
                           ),
                         ),
                       ),
-                      if (isQtyExceeded) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Only $availableQtl Qtl (${availableKg.toStringAsFixed(0)} kg) currently available in this warehouse.',
-                          style: GoogleFonts.manrope(fontSize: 11.5, fontWeight: FontWeight.w700, color: const Color(0xFFDC2626)),
-                        ),
-                      ],
                       const SizedBox(height: 14),
 
                       // 4. Delivery Date Slot
@@ -563,6 +736,8 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                         },
                         decoration: InputDecoration(
                           suffixIcon: const Icon(Icons.calendar_today_rounded, size: 18, color: Color(0xFF64748B)),
+                          errorText: dateFieldError,
+                          errorMaxLines: 2,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
@@ -596,10 +771,15 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                       TextField(
                         controller: addressController,
                         style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w600),
-                        onChanged: (_) => setSheetState(() => sheetError = null),
+                        onChanged: (_) => setSheetState(() {
+                          addressTouched = true;
+                          sheetError = null;
+                        }),
                         decoration: InputDecoration(
                           hintText: 'e.g. Kalluru Farm, Plot #14',
                           hintStyle: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w400, color: const Color(0xFF94A3B8)),
+                          errorText: addressFieldError,
+                          errorMaxLines: 2,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
@@ -627,39 +807,38 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                           onPressed: isSubmitting
                               ? null
                               : () async {
-                                  final rawQty = qtyController.text.trim();
-                                  if (rawQty.isEmpty) {
-                                    setSheetState(() => sheetError = 'Estimated quantity is required.');
+                                  final parsedQty = double.tryParse(qtyController.text.trim());
+                                  final qtyCheck = (parsedQty != null && parsedQty > availableKg)
+                                      ? 'Only $availableQtl Qtl (${availableKg.toStringAsFixed(0)} kg) currently available in this warehouse.'
+                                      : FormValidators.validateWarehouseBookingQty(
+                                          raw: qtyController.text,
+                                          availableCapacityKg: availableKg,
+                                        );
+                                  final dateCheck = FormValidators.validateFutureOrTodayDate(
+                                    dateController.text,
+                                    fieldLabel: 'Delivery date',
+                                  );
+                                  final addrCheck = FormValidators.validateOriginFarmAddress(
+                                    addressController.text,
+                                  );
+
+                                  final firstErr = qtyCheck ??
+                                      dateCheck ??
+                                      addrCheck ??
+                                      (hasActiveBooking
+                                          ? 'You already have an active booking for this warehouse on ${dateController.text.trim()}.'
+                                          : null);
+
+                                  if (firstErr != null) {
+                                    setSheetState(() {
+                                      submitted = true;
+                                      sheetError = firstErr;
+                                    });
                                     return;
                                   }
 
-                                  final qty = double.tryParse(rawQty);
-                                  if (qty == null || qty <= 0) {
-                                    setSheetState(() => sheetError = 'Please enter a valid quantity in kg.');
-                                    return;
-                                  }
-
-                                  if (qty > availableKg) {
-                                    setSheetState(() => sheetError = 'Only $availableQtl Qtl (${availableKg.toStringAsFixed(0)} kg) currently available in this warehouse.');
-                                    return;
-                                  }
-
+                                  final qty = double.parse(qtyController.text.trim());
                                   final addr = addressController.text.trim();
-                                  if (addr.isEmpty) {
-                                    setSheetState(() => sheetError = 'Origin farm / village address is required.');
-                                    return;
-                                  }
-
-                                  if (addr.length < 4) {
-                                    setSheetState(() => sheetError = 'Origin farm / village address must be at least 4 characters.');
-                                    return;
-                                  }
-
-                                  if (hasActiveBooking) {
-                                    setSheetState(() => sheetError = 'You already have an active booking for this warehouse on ${dateController.text.trim()}.');
-                                    return;
-                                  }
-
                                   final fId = _farmerId;
 
                                   setSheetState(() {
@@ -670,7 +849,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                                     final res = await _repository.bookDeliverySlot(
                                       farmerId: fId,
                                       warehouseId: selectedWhId,
-                                      warehouseSlotId: null,
+                                      warehouseSlotId: warehouseSlotId,
                                       grainType: selectedGrain,
                                       quantityKg: qty,
                                       bookingDate: dateController.text.trim(),
@@ -893,18 +1072,384 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
     );
   }
 
+  void _showWarehouseDetailsSheet(Map<String, dynamic> wh) {
+    final totalKg = (wh['total_capacity_kg'] as num?)?.toDouble() ??
+        (wh['capacity'] as num?)?.toDouble() ??
+        500000.0;
+    final availKg = (wh['available_capacity'] as num?)?.toDouble() ??
+        (wh['available'] as num?)?.toDouble() ??
+        totalKg;
+    final usedKg = (wh['current_load_kg'] as num?)?.toDouble() ??
+        (totalKg - availKg).clamp(0.0, totalKg);
+    final totalQtl = (totalKg / 100).round();
+    final availQtl = (availKg / 100).round();
+    final usedQtl = (usedKg / 100).round();
+    final progressRatio = totalKg > 0 ? (usedKg / totalKg).clamp(0.0, 1.0) : 0.0;
+
+    final whName = wh['name']?.toString() ?? 'Warehouse';
+    final whAddress = wh['address']?.toString() ?? 'Address not listed';
+    final whLocation = wh['location']?.toString() ?? '';
+    final contact = wh['contact_number']?.toString().trim() ?? '';
+    final statusText = wh['status']?.toString() ??
+        (availQtl > 0 ? 'Available' : 'Full');
+    final acceptedCrops = _acceptedCropsForWarehouse(wh);
+    final slotsFuture = _repository
+        .getWarehouseSlots(wh['id'])
+        .catchError((_) => <Map<String, dynamic>>[]);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFCBD5E1),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const WarehouseIcon(size: 28, bgColor: Color(0xFFE7F4EB)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              CropTranslationHelper.translateWarehouseName(whName, context),
+                              style: GoogleFonts.fraunces(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.forest,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '📍 $whAddress${whLocation.isNotEmpty && whLocation != whAddress ? ' · $whLocation' : ''}',
+                              style: GoogleFonts.manrope(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF64748B),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: availKg > 0 ? const Color(0xFFE7F4EB) : const Color(0xFFFEE2E2),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '• ${CropTranslationHelper.translateWarehouseStatus(statusText, context)}',
+                                style: GoogleFonts.manrope(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: availKg > 0 ? const Color(0xFF166534) : const Color(0xFF991B1B),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 20, color: Color(0xFF64748B)),
+                        onPressed: () => Navigator.pop(sheetCtx),
+                      ),
+                    ],
+                  ),
+                  if (contact.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () async {
+                        final uri = Uri.parse('tel:${contact.replaceAll(RegExp(r'\s+'), '')}');
+                        if (await canLaunchUrl(uri)) {
+                          await launchUrl(uri);
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAF7),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.phone_outlined, size: 17, color: AppColors.canopyDeep),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Contact: $contact',
+                                style: GoogleFonts.manrope(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF1E293B),
+                                ),
+                              ),
+                            ),
+                            Text(
+                              'Call',
+                              style: GoogleFonts.manrope(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.canopyDeep,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAF7),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Storage Capacity',
+                          style: GoogleFonts.manrope(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.forest,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: progressRatio,
+                            minHeight: 7,
+                            backgroundColor: const Color(0xFFE2E8F0),
+                            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.forest),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        _buildDialogDetailRow('Available:', '$availQtl Qtl (${availKg.toStringAsFixed(0)} kg)', fontSize: 12.5),
+                        const SizedBox(height: 6),
+                        _buildDialogDetailRow('Used Load:', '$usedQtl Qtl (${usedKg.toStringAsFixed(0)} kg)', fontSize: 12.5),
+                        const SizedBox(height: 6),
+                        _buildDialogDetailRow('Total Capacity:', '$totalQtl Qtl (${totalKg.toStringAsFixed(0)} kg)', fontSize: 12.5),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Crops & Grains Accepted',
+                    style: GoogleFonts.manrope(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.forest,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (acceptedCrops.isEmpty)
+                    Text(
+                      'Accepts scheduled grain deliveries based on daily procurement rates.',
+                      style: GoogleFonts.manrope(
+                        fontSize: 12.5,
+                        color: const Color(0xFF64748B),
+                      ),
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: acceptedCrops.map((crop) {
+                        final matchingRates = _marketRates.where(
+                          (r) =>
+                              (r['crop_type']?.toString() ?? '').toLowerCase() ==
+                                  crop.toLowerCase() &&
+                              (r['grade']?.toString() ?? '').toUpperCase() == 'A',
+                        );
+                        final rateSuffix = matchingRates.isNotEmpty
+                            ? ' · ₹${((matchingRates.first['price_per_kg'] as num?)?.toDouble() ?? 0).toStringAsFixed(0)}/kg'
+                            : '';
+                        return Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE7F4EB),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFBBF7D0)),
+                          ),
+                          child: Text(
+                            '${getGrainEmoji(crop)} ${CropTranslationHelper.translateCropName(crop, context)}$rateSuffix',
+                            style: GoogleFonts.manrope(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF166534),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Upcoming Drop-Off Slots',
+                    style: GoogleFonts.manrope(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.forest,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  FutureBuilder<List<Map<String, dynamic>>>(
+                    future: slotsFuture,
+                    builder: (ctx, snap) {
+                      if (snap.connectionState == ConnectionState.waiting) {
+                        return const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 10),
+                          child: Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
+                        );
+                      }
+                      final slots = snap.data ?? const [];
+                      if (slots.isEmpty) {
+                        return Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Text(
+                            'No pre-scheduled time slots published; you can book a custom date directly below.',
+                            style: GoogleFonts.manrope(fontSize: 12, color: const Color(0xFF64748B)),
+                          ),
+                        );
+                      }
+                      return Column(
+                        children: slots.take(4).map((sl) {
+                          final slotDate = sl['slot_date']?.toString() ?? '';
+                          final slotTime = sl['slot_time']?.toString() ?? 'Open window';
+                          final remKg = (sl['available_weight_kg'] as num?)?.toDouble() ?? 0.0;
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '$slotDate · $slotTime',
+                                        style: GoogleFonts.manrope(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: const Color(0xFF1E293B),
+                                        ),
+                                      ),
+                                      Text(
+                                        'Remaining: ${(remKg / 100).round()} Qtl (${remKg.toStringAsFixed(0)} kg)',
+                                        style: GoogleFonts.manrope(
+                                          fontSize: 11,
+                                          color: const Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: availKg <= 0
+                                      ? null
+                                      : () {
+                                          Navigator.pop(sheetCtx);
+                                          _openBookingModal(
+                                            warehouseId: wh['id'],
+                                            initialDate: slotDate,
+                                            warehouseSlotId: sl['id']?.toString(),
+                                          );
+                                        },
+                                  child: const Text('Select'),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.event_available_rounded, size: 18),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.forest,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      onPressed: availKg <= 0
+                          ? null
+                          : () {
+                              Navigator.pop(sheetCtx);
+                              _openBookingModal(warehouseId: wh['id']);
+                            },
+                      label: Text(
+                        availKg <= 0 ? 'Warehouse At Full Capacity' : context.tr('bookDropOffSlot'),
+                        style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showBookingDetailsModal(Map<String, dynamic> slot) {
+    final wh = _bookingWarehouse(slot);
+    final whName = wh?['name']?.toString() ?? 'Warehouse Hub';
+    final whAddress = wh?['address']?.toString() ?? '';
+    final whContact = wh?['contact_number']?.toString() ?? '';
+    final rawQty = (slot['quantity_kg'] as num?)?.toDouble() ?? 0.0;
+    final slotTime = slot['slot_time']?.toString() ?? '';
+    final deliveryAddr = slot['delivery_address']?.toString() ?? '';
+    final notes = slot['notes']?.toString() ?? '';
+
     final invoiceMap = {
       'title': 'Warehouse Slot (${slot['grain_type'] ?? 'Grain'})',
       'invoiceNo': 'SLOT-${slot['id']}',
-      'date': slot['booking_date'] ?? '',
+      'date': slot['booking_date']?.toString() ?? '',
       'status': (slot['status'] as String? ?? 'Confirmed').toUpperCase(),
-      'item': '${slot['quantity_kg'] ?? 0} kg · ${slot['delivery_address'] ?? 'Kalluru Farm'}',
-      'total': 'Delivery Pass Active',
-      'warehouseName': slot['warehouses']?['name'] ?? 'Kurnool Warehouse Hub',
+      'warehouseName': whName,
     };
 
-    final isCancelable = slot['status'] == 'pending' || slot['status'] == 'confirmed';
+    final isCancelable = _isBookingCancelable(slot);
 
     showDialog(
       context: context,
@@ -939,7 +1484,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Invoice #${invoiceMap['invoiceNo']}',
+                  'Booking #${invoiceMap['invoiceNo']}',
                   style: GoogleFonts.manrope(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -957,8 +1502,26 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                   child: Column(
                     children: [
                       _buildDialogDetailRow('Warehouse:', invoiceMap['warehouseName'] ?? '', fontSize: 12.5),
+                      if (whAddress.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        _buildDialogDetailRow('Location:', whAddress, fontSize: 12.5),
+                      ],
+                      if (whContact.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        _buildDialogDetailRow('Contact:', whContact, fontSize: 12.5),
+                      ],
+                      const SizedBox(height: 8),
+                      _buildDialogDetailRow('Crop:', slot['grain_type']?.toString() ?? 'Grain', fontSize: 12.5),
                       const SizedBox(height: 8),
                       _buildDialogDetailRow('Date:', invoiceMap['date'] ?? '', fontSize: 12.5),
+                      if (slotTime.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        _buildDialogDetailRow('Time Slot:', slotTime, fontSize: 12.5),
+                      ],
+                      if (deliveryAddr.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        _buildDialogDetailRow('Origin Farm:', deliveryAddr, fontSize: 12.5),
+                      ],
                       const SizedBox(height: 8),
                       _buildDialogDetailRow(
                         'Status:',
@@ -966,12 +1529,16 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                         fontSize: 12.5,
                         valueStyle: GoogleFonts.manrope(
                           fontSize: 12.5,
-                          color: const Color(0xFF166534),
+                          color: isCancelable ? const Color(0xFF166534) : const Color(0xFF64748B),
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                       const SizedBox(height: 8),
-                      _buildDialogDetailRow('Quantity:', '${slot['quantity_kg']} kg', fontSize: 12.5),
+                      _buildDialogDetailRow('Quantity:', '${formatQtl(rawQty, context)} (${rawQty.toStringAsFixed(0)} kg)', fontSize: 12.5),
+                      if (notes.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        _buildDialogDetailRow('Notes:', notes, fontSize: 12.5),
+                      ],
                     ],
                   ),
                 ),
@@ -987,30 +1554,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                             padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
-                          onPressed: () async {
-                            final confirm = await showDialog<bool>(
-                              context: ctx,
-                              builder: (dCtx) => AlertDialog(
-                                title: const Text('Cancel Booking'),
-                                content: const Text('Are you sure you want to cancel this delivery slot?'),
-                                actions: [
-                                  TextButton(onPressed: () => Navigator.pop(dCtx, false), child: const Text('No')),
-                                  TextButton(onPressed: () => Navigator.pop(dCtx, true), child: const Text('Yes, Cancel', style: TextStyle(color: Colors.red))),
-                                ],
-                              ),
-                            );
-                            if (confirm == true) {
-                              if (!ctx.mounted) return;
-                              Navigator.pop(ctx);
-                              await _repository.cancelBookingSlot(slot['id']);
-                              await _loadData();
-                              if (mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Booking slot cancelled.')),
-                                );
-                              }
-                            }
-                          },
+                          onPressed: () => _confirmAndCancelBooking(slot, parentDialogContext: ctx),
                           child: Text(
                             'Cancel Slot',
                             style: GoogleFonts.manrope(fontSize: 13, fontWeight: FontWeight.w700),
@@ -1324,8 +1868,12 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                             : const Color(0xFFF1F5F9);
 
                     final progressRatio = totalKg > 0 ? (usedKg / totalKg).clamp(0.0, 1.0) : 0.0;
+                    final acceptedCrops = _acceptedCropsForWarehouse(wh);
 
-                    return Container(
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => _showWarehouseDetailsSheet(wh),
+                      child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
                         decoration: BoxDecoration(
                           color: Colors.white,
@@ -1496,14 +2044,59 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                                 ),
                               ],
                             ),
+                            if (acceptedCrops.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: acceptedCrops.take(4).map((c) {
+                                  return Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF1F5F9),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      '${getGrainEmoji(c)} ${CropTranslationHelper.translateCropName(c, context)}',
+                                      style: GoogleFonts.manrope(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFF334155),
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    'Tap for warehouse & crop details',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.manrope(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.canopyDeep,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                const Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.canopyDeep),
+                              ],
+                            ),
                           ],
                         ),
-                      );
+                      ),
+                    );
                     },
                 ),
               const SizedBox(height: 24),
 
-              // 4. Your Past Bookings Section
+              // 4. Recent Bookings & Delivery Slots Section
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -1520,7 +2113,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                     ),
                   ),
                   const SizedBox(width: 8),
-                  if (_bookings.length > 3)
+                  if (_sortedFilteredBookings.length > 3)
                     TextButton(
                       style: TextButton.styleFrom(
                         padding: EdgeInsets.zero,
@@ -1529,7 +2122,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                       ),
                       onPressed: () => setState(() => _showAllBookings = !_showAllBookings),
                       child: Text(
-                        _showAllBookings ? 'Show Less' : '${context.tr('viewAll')} >',
+                        _showAllBookings ? 'Show Less' : '${context.tr('viewAll')} (${_sortedFilteredBookings.length}) >',
                         style: GoogleFonts.manrope(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,
@@ -1539,9 +2132,52 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                     ),
                 ],
               ),
+              if (_bookings.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final opt in [
+                        {'key': 'All', 'label': 'All (${_bookings.length})'},
+                        {
+                          'key': 'Active',
+                          'label': 'Active (${_bookings.where(_isBookingCancelable).length})'
+                        },
+                        {
+                          'key': 'Closed',
+                          'label': 'Completed / Cancelled (${_bookings.where((b) => !_isBookingCancelable(b)).length})'
+                        },
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            selected: _bookingStatusFilter == opt['key'],
+                            label: Text(
+                              opt['label']!,
+                              style: GoogleFonts.manrope(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: _bookingStatusFilter == opt['key']
+                                    ? Colors.white
+                                    : const Color(0xFF334155),
+                              ),
+                            ),
+                            selectedColor: AppColors.forest,
+                            backgroundColor: const Color(0xFFF1F5F9),
+                            onSelected: (_) => setState(() {
+                              _bookingStatusFilter = opt['key']!;
+                              _showAllBookings = false;
+                            }),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
 
-              if (_bookings.isEmpty)
+              if (_sortedFilteredBookings.isEmpty)
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
@@ -1555,7 +2191,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                       const Text('🚚', style: TextStyle(fontSize: 32)),
                       const SizedBox(height: 6),
                       Text(
-                        context.tr('noBookingsYet'),
+                        _bookings.isEmpty ? context.tr('noBookingsYet') : 'No bookings in this filter',
                         style: GoogleFonts.fraunces(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
@@ -1593,16 +2229,22 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                 ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  itemCount: _showAllBookings ? _bookings.length : (_bookings.length > 3 ? 3 : _bookings.length),
+                  itemCount: _showAllBookings
+                      ? _sortedFilteredBookings.length
+                      : (_sortedFilteredBookings.length > 3 ? 3 : _sortedFilteredBookings.length),
                   separatorBuilder: (_, __) => const SizedBox(height: 12),
                   itemBuilder: (ctx, index) {
-                    final slot = _bookings[index];
+                    final slot = _sortedFilteredBookings[index];
                     final dateInfo = formatDateParts(slot['booking_date'] as String?);
-                    final whName = slot['warehouses']?['name'] as String? ?? 'Kurnool Warehouse Hub';
+                    final wh = _bookingWarehouse(slot);
+                    final whName = wh?['name']?.toString() ?? 'Warehouse Hub';
+                    final slotTime = slot['slot_time']?.toString() ?? '';
+                    final deliveryAddr = slot['delivery_address']?.toString() ?? '';
 
                     final statusStr = (slot['status'] as String? ?? 'confirmed').toLowerCase();
                     final isConfirmed = statusStr == 'confirmed' || statusStr == 'approved';
                     final isPending = statusStr == 'pending';
+                    final isCancelable = _isBookingCancelable(slot);
 
                     final statusDotColor = isConfirmed
                         ? const Color(0xFF166534)
@@ -1709,6 +2351,18 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                                           ),
                                         ],
                                       ),
+                                      if (deliveryAddr.isNotEmpty) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '📍 $deliveryAddr',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: GoogleFonts.manrope(
+                                            fontSize: 11,
+                                            color: const Color(0xFF64748B),
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -1751,35 +2405,151 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                Row(
-                                  children: [
-                                    Text(
-                                      formatQtl(slot['quantity_kg'], context),
-                                      style: GoogleFonts.manrope(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                        color: const Color(0xFF166534),
-                                      ),
+                                Flexible(
+                                  child: Text(
+                                    '${formatQtl(slot['quantity_kg'], context)}${slotTime.isNotEmpty ? ' • $slotTime' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.manrope(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: const Color(0xFF166534),
                                     ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '•  🕐 10:30 AM',
-                                      style: GoogleFonts.manrope(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: const Color(0xFF64748B),
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               ],
                             ),
+                            if (isCancelable) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  OutlinedButton.icon(
+                                    icon: const Icon(Icons.cancel_outlined, size: 15),
+                                    label: const Text('Cancel Booking'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF991B1B),
+                                      side: const BorderSide(color: Color(0xFFFCA5A5)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      textStyle: GoogleFonts.manrope(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                    onPressed: () => _confirmAndCancelBooking(slot),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
                         ),
                       ),
                     );
                   },
                 ),
+              if (_grainSales.isNotEmpty) ...[
+                const SizedBox(height: 24),
+                Text(
+                  'Recent Grain Sale Offers',
+                  style: GoogleFonts.fraunces(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.forest,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: _grainSales.length > 5 ? 5 : _grainSales.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (ctx, idx) {
+                    final sale = _grainSales[idx];
+                    final crop = sale['crop_type']?.toString() ?? 'Grain';
+                    final grade = sale['grade']?.toString() ?? 'A';
+                    final qtyKg = (sale['quantity_kg'] as num?)?.toDouble() ?? 0.0;
+                    final goodKg = (sale['good_material_kg'] as num?)?.toDouble() ?? 0.0;
+                    final totalAmt = (sale['total_amount'] as num?)?.toDouble() ?? 0.0;
+                    final status = (sale['status']?.toString() ?? 'pending').toUpperCase();
+                    return Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Row(
+                        children: [
+                          Text(getGrainEmoji(crop), style: const TextStyle(fontSize: 22)),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${CropTranslationHelper.translateCropName(crop, context)} · Grade $grade',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: const Color(0xFF1E293B),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${qtyKg.toStringAsFixed(0)} kg${goodKg > 0 ? ' · Net ${goodKg.toStringAsFixed(0)} kg' : ''}',
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: const Color(0xFF64748B),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: status == 'PAID' || status == 'APPROVED'
+                                      ? const Color(0xFFDCFCE7)
+                                      : const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  status,
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: status == 'PAID' || status == 'APPROVED'
+                                        ? const Color(0xFF166534)
+                                        : const Color(0xFF92400E),
+                                  ),
+                                ),
+                              ),
+                              if (totalAmt > 0) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  '₹${NumberFormat('#,##,###').format(totalAmt.round())}',
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.forest,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 24),
 
               // 5. Today's APMC Mandi Market Rates
@@ -1803,7 +2573,7 @@ class GrainSalesScreenState extends State<GrainSalesScreen> with WidgetsBindingO
                     crossAxisCount: 2,
                     mainAxisSpacing: 10,
                     crossAxisSpacing: 10,
-                    childAspectRatio: 1.75,
+                    mainAxisExtent: 108,
                   ),
                   itemCount: _marketRates.length > 4 ? 4 : _marketRates.length,
                   itemBuilder: (ctx, idx) {

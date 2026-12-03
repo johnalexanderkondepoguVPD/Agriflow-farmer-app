@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/localization/crop_translation_helper.dart';
 import '../../../core/services/connectivity_service.dart';
+import '../../../core/utils/form_validators.dart';
+import '../../../core/utils/land_validation.dart';
 import '../../../data/repositories/farmer_repository.dart';
 
 class CropVariety {
@@ -155,12 +157,12 @@ class _CropsScreenState extends State<CropsScreen> {
     }
   }
 
-  double get _activeCropAcres {
-    return _crops.fold<double>(
-      0.0,
-      (acc, c) => acc + ((c['acres'] as num?)?.toDouble() ?? 0.0),
-    );
-  }
+  List<Map<String, dynamic>> get _activeCrops =>
+      _crops.where(LandValidation.isCropUnderCultivation).toList();
+
+  double get _activeCropAcres => LandValidation.calculateCultivatedAcres(_crops);
+
+  double get _harvestedCropAcres => LandValidation.calculateHarvestedAcres(_crops);
 
   double get _registeredLandholding {
     if (_registeredLand > 0.0) return _registeredLand;
@@ -169,8 +171,7 @@ class _CropsScreenState extends State<CropsScreen> {
 
   double get _availableLandAcres {
     if (_registeredLand > 0.0) {
-      final rem = _registeredLand - _activeCropAcres;
-      return rem > 0.0 ? rem : 0.0;
+      return LandValidation.calculateAvailableAcres(_registeredLand, _activeCropAcres);
     }
     return 10000.0;
   }
@@ -181,21 +182,201 @@ class _CropsScreenState extends State<CropsScreen> {
       if (matched.isNotEmpty) return matched;
     }
     if (_selectedFilter == 'All') return _crops;
+    final filterLower = _selectedFilter.toLowerCase();
     return _crops.where((c) {
       final type = (c['crop_type'] as String? ?? '').toLowerCase();
-      return type.contains(_selectedFilter.toLowerCase());
+      final name = (c['crop_name'] as String? ?? '').toLowerCase();
+      if (filterLower == 'rice') {
+        return type.contains('rice') || type.contains('paddy') || name.contains('rice') || name.contains('paddy');
+      }
+      if (filterLower == 'pulses') {
+        return type.contains('pulses') || type.contains('gram') || name.contains('pulses');
+      }
+      return type.contains(filterLower) || name.contains(filterLower);
     }).toList();
+  }
+
+  String _effectiveCropStatus(Map<String, dynamic> crop) {
+    final lifecycle = (crop['lifecycle_status'] ?? crop['lifecycleStatus'] ?? '').toString().trim();
+    if (!LandValidation.isCropUnderCultivation(crop)) {
+      if (lifecycle.isNotEmpty) {
+        return lifecycle[0].toUpperCase() + lifecycle.substring(1);
+      }
+      final rawStage = (crop['stage'] ?? crop['status'] ?? '').toString().trim();
+      if (rawStage.toLowerCase().contains('harvest') ||
+          rawStage.toLowerCase() == 'sold' ||
+          rawStage.toLowerCase() == 'completed' ||
+          rawStage.toLowerCase() == 'failed') {
+        return rawStage;
+      }
+      return 'Harvested';
+    }
+    return (crop['status'] as String?) ?? (crop['stage'] as String?) ?? 'Sowing';
+  }
+
+  Widget _buildLandSummaryCard(
+    BuildContext context, {
+    required double totalLand,
+    required double cultivatedAcres,
+    required double availableAcres,
+  }) =>
+      buildLandSummaryCardWidget(
+        context,
+        totalLand: totalLand,
+        cultivatedAcres: cultivatedAcres,
+        availableAcres: availableAcres,
+      );
+
+  static Widget buildLandSummaryCardWidget(
+    BuildContext context, {
+    required double totalLand,
+    required double cultivatedAcres,
+    required double availableAcres,
+  }) {
+    final acUnit = CropTranslationHelper.translateUnit('ac', context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              children: [
+                Text(
+                  context.tr('totalLand'),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${totalLand.toStringAsFixed(1)} $acUnit',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Color(0xFF1E293B)),
+                ),
+              ],
+            ),
+          ),
+          Container(width: 1, height: 28, color: const Color(0xFFE2E8F0)),
+          Expanded(
+            child: Column(
+              children: [
+                Text(
+                  context.tr('cultivated'),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${cultivatedAcres.toStringAsFixed(1)} $acUnit',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
+                ),
+              ],
+            ),
+          ),
+          Container(width: 1, height: 28, color: const Color(0xFFE2E8F0)),
+          Expanded(
+            child: Column(
+              children: [
+                Text(
+                  context.tr('available'),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${availableAcres.toStringAsFixed(1)} $acUnit',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: availableAcres > 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showEditLandModal() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (_) => _EditLandSheet(
+        baselineLand: _registeredLandholding,
+        cultivatedAcres: _activeCropAcres,
+        harvestedAcres: _harvestedCropAcres,
+        onSave: (targetAcres) async {
+          await _repository.updateProfile({'acres_of_land': targetAcres});
+          if (!mounted) return;
+          setState(() {
+            _registeredLand = targetAcres;
+          });
+          final acUnit = CropTranslationHelper.translateUnit('ac', context);
+          final updatedAvailable = LandValidation.calculateAvailableAcres(targetAcres, _activeCropAcres);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Total land updated to ${targetAcres.toStringAsFixed(1)} $acUnit (${updatedAvailable.toStringAsFixed(1)} $acUnit free).',
+              ),
+              backgroundColor: const Color(0xFF28653F),
+            ),
+          );
+          _loadData();
+        },
+      ),
+    );
   }
 
   void _showAddCropModal() {
     String selectedType = 'Cotton';
-    final customTypeController = TextEditingController();
+    if (_selectedFilter != 'All') {
+      final targetLower = _selectedFilter.trim().toLowerCase();
+      final matched = kCropVarieties.where(
+        (v) => v.value.toLowerCase() == targetLower,
+      );
+      if (matched.isNotEmpty) {
+        selectedType = matched.first.value;
+      } else {
+        selectedType = 'Other';
+      }
+    }
+    final customTypeController = TextEditingController(
+      text: (selectedType == 'Other' && _selectedFilter != 'All') ? _selectedFilter : '',
+    );
     final acresController = TextEditingController(text: '2.5');
     final sowingDateController = TextEditingController(
       text: DateTime.now().toIso8601String().split('T')[0],
     );
     final locationController = TextEditingController(text: 'North Canal Plot');
     bool submitting = false;
+    bool submitted = false;
+    bool customTouched = false;
+    bool acresTouched = false;
+    bool locationTouched = false;
     String? modalError;
 
     showModalBottomSheet(
@@ -208,6 +389,22 @@ class _CropsScreenState extends State<CropsScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (modalContext, setModalState) {
+            final customError = (selectedType == 'Other' && (submitted || customTouched))
+                ? FormValidators.validateCustomCropName(customTypeController.text)
+                : null;
+            final acresError = (submitted || acresTouched)
+                ? FormValidators.validateCropAcreage(
+                    raw: acresController.text,
+                    totalLandAcres: _registeredLand,
+                    availableAcres: _availableLandAcres,
+                  )
+                : null;
+            final sowingDateError = submitted
+                ? FormValidators.validateSowingDate(sowingDateController.text)
+                : null;
+            final locationError = (submitted || locationTouched)
+                ? FormValidators.validateOptionalPlotLocation(locationController.text)
+                : null;
             return Padding(
               padding: EdgeInsets.only(
                 left: 20,
@@ -224,43 +421,50 @@ class _CropsScreenState extends State<CropsScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE7F4EB),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Center(
-                                child: Text('🌱', style: TextStyle(fontSize: 20)),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  context.tr('addCropBtn'),
-                                  style: const TextStyle(
-                                    fontFamily: 'Fraunces',
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF15302A),
-                                  ),
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE7F4EB),
+                                  borderRadius: BorderRadius.circular(12),
                                 ),
-                                Text(
-                                  context.tr('manageCropRegistrations'),
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF64748B),
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                child: const Center(
+                                  child: Text('🌱', style: TextStyle(fontSize: 20)),
                                 ),
-                              ],
-                            ),
-                          ],
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      context.tr('addCropBtn'),
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontFamily: 'Fraunces',
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF15302A),
+                                      ),
+                                    ),
+                                    Text(
+                                      context.tr('manageCropRegistrations'),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFF64748B),
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         IconButton(
                           icon: const Icon(Icons.close, color: Color(0xFF64748B)),
@@ -272,48 +476,11 @@ class _CropsScreenState extends State<CropsScreen> {
 
                     // Land Allocation Summary Card if registered land is known
                     if (_registeredLand > 0.0) ...[
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: [
-                            Column(
-                              children: [
-                                Text(context.tr('totalLand'), style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                                const SizedBox(height: 2),
-                                Text('${_registeredLand.toStringAsFixed(1)} ${CropTranslationHelper.translateUnit('ac', context)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF1E293B))),
-                              ],
-                            ),
-                            Container(width: 1, height: 28, color: const Color(0xFFE2E8F0)),
-                            Column(
-                              children: [
-                                Text(context.tr('cultivated'), style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                                const SizedBox(height: 2),
-                                Text('${_activeCropAcres.toStringAsFixed(1)} ${CropTranslationHelper.translateUnit('ac', context)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
-                              ],
-                            ),
-                            Container(width: 1, height: 28, color: const Color(0xFFE2E8F0)),
-                            Column(
-                              children: [
-                                Text(context.tr('available'), style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${_availableLandAcres.toStringAsFixed(1)} ${CropTranslationHelper.translateUnit('ac', context)}',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                    color: _availableLandAcres > 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
+                      _buildLandSummaryCard(
+                        modalContext,
+                        totalLand: _registeredLand,
+                        cultivatedAcres: _activeCropAcres,
+                        availableAcres: _availableLandAcres,
                       ),
                       const SizedBox(height: 14),
                     ],
@@ -325,7 +492,8 @@ class _CropsScreenState extends State<CropsScreen> {
                     ),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<String>(
-                      value: selectedType,
+                      initialValue: selectedType,
+                      isExpanded: true,
                       decoration: InputDecoration(
                         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5)),
@@ -334,12 +502,19 @@ class _CropsScreenState extends State<CropsScreen> {
                       items: kCropVarieties.map((c) {
                         return DropdownMenuItem(
                           value: c.value,
-                          child: Text('${c.emoji}  ${c.label}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                          child: Text(
+                            '${c.emoji}  ${c.label}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                          ),
                         );
                       }).toList(),
                       onChanged: (val) {
                         if (val != null) {
-                          setModalState(() => selectedType = val);
+                          setModalState(() {
+                            selectedType = val;
+                            modalError = null;
+                          });
                         }
                       },
                     ),
@@ -354,8 +529,14 @@ class _CropsScreenState extends State<CropsScreen> {
                       const SizedBox(height: 6),
                       TextField(
                         controller: customTypeController,
+                        onChanged: (_) => setModalState(() {
+                          customTouched = true;
+                          modalError = null;
+                        }),
                         decoration: InputDecoration(
                           hintText: 'e.g. Sunflower / Mustard',
+                          errorText: customError,
+                          errorMaxLines: 2,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5)),
                           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5)),
@@ -375,11 +556,14 @@ class _CropsScreenState extends State<CropsScreen> {
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       maxLength: 7,
                       onChanged: (_) => setModalState(() {
+                        acresTouched = true;
                         modalError = null;
                       }),
                       decoration: InputDecoration(
                         counterText: '',
                         hintText: 'Number of acres (e.g. 4.5)',
+                        errorText: acresError,
+                        errorMaxLines: 2,
                         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5)),
                         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5)),
@@ -398,6 +582,8 @@ class _CropsScreenState extends State<CropsScreen> {
                       readOnly: true,
                       decoration: InputDecoration(
                         suffixIcon: const Icon(Icons.calendar_today, size: 18, color: Color(0xFF64748B)),
+                        errorText: sowingDateError,
+                        errorMaxLines: 2,
                         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5)),
                         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5)),
@@ -412,6 +598,7 @@ class _CropsScreenState extends State<CropsScreen> {
                         if (picked != null) {
                           setModalState(() {
                             sowingDateController.text = picked.toIso8601String().split('T')[0];
+                            modalError = null;
                           });
                         }
                       },
@@ -426,8 +613,14 @@ class _CropsScreenState extends State<CropsScreen> {
                     const SizedBox(height: 6),
                     TextField(
                       controller: locationController,
+                      onChanged: (_) => setModalState(() {
+                        locationTouched = true;
+                        modalError = null;
+                      }),
                       decoration: InputDecoration(
                         hintText: 'e.g. North Canal Plot',
+                        errorText: locationError,
+                        errorMaxLines: 2,
                         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5)),
                         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5)),
@@ -493,16 +686,44 @@ class _CropsScreenState extends State<CropsScreen> {
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(color: const Color(0xFFFCA5A5)),
                               ),
-                              child: Row(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Icon(Icons.error_outline, color: Color(0xFF991B1B), size: 18),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      activeError,
-                                      style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12.5, fontWeight: FontWeight.w700),
-                                    ),
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.error_outline, color: Color(0xFF991B1B), size: 18),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          activeError,
+                                          style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12.5, fontWeight: FontWeight.w700),
+                                        ),
+                                      ),
+                                    ],
                                   ),
+                                  if (isNoLand || isOverLand) ...[
+                                    const SizedBox(height: 6),
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: TextButton.icon(
+                                        onPressed: () {
+                                          Navigator.pop(modalContext);
+                                          _showEditLandModal();
+                                        },
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          foregroundColor: const Color(0xFF15302A),
+                                        ),
+                                        icon: const Icon(Icons.edit_note_rounded, size: 16),
+                                        label: Text(
+                                          context.tr('editLand'),
+                                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -542,45 +763,62 @@ class _CropsScreenState extends State<CropsScreen> {
                                 final enteredAcres = double.tryParse(acresController.text.trim()) ?? 0.0;
                                 final isNoLand = _registeredLand > 0.0 && _availableLandAcres <= 0.0001;
                                 final isOverLand = _registeredLand > 0.0 && enteredAcres > (_availableLandAcres + 0.0001);
-                                final isSubmitValid = !submitting && !isNoLand && !isOverLand && enteredAcres > 0.0;
+                                final isSubmitValid = !submitting && !isNoLand && !isOverLand;
 
                                 return ElevatedButton(
                                   onPressed: isSubmitValid
                                       ? () async {
-                                          final double? acresVal = double.tryParse(acresController.text.trim());
-                                          if (acresVal == null || acresVal <= 0 || acresVal > 10000) {
-                                            setModalState(() => modalError = 'Please enter a valid acreage (1 to 10,000 acres).');
+                                          final customCheck = selectedType == 'Other'
+                                              ? FormValidators.validateCustomCropName(customTypeController.text)
+                                              : null;
+                                          final acresCheck = FormValidators.validateCropAcreage(
+                                            raw: acresController.text,
+                                            totalLandAcres: _registeredLand,
+                                            availableAcres: _availableLandAcres,
+                                          );
+                                          final dateCheck = FormValidators.validateSowingDate(
+                                            sowingDateController.text,
+                                          );
+                                          final locCheck = FormValidators.validateOptionalPlotLocation(
+                                            locationController.text,
+                                          );
+
+                                          final firstErr = customCheck ?? acresCheck ?? dateCheck ?? locCheck;
+                                          if (firstErr != null) {
+                                            setModalState(() {
+                                              submitted = true;
+                                              modalError = firstErr;
+                                            });
                                             return;
                                           }
 
+                                          final double acresVal = double.parse(acresController.text.trim());
                                           if (_registeredLand > 0.0 && acresVal > (_availableLandAcres + 0.0001)) {
-                                            setModalState(() => modalError = 'Crop area (${acresVal.toStringAsFixed(1)} acres) exceeds remaining available land (${_availableLandAcres.toStringAsFixed(1)} acres of ${_registeredLand.toStringAsFixed(1)} total registered acres).');
+                                            setModalState(() {
+                                              submitted = true;
+                                              modalError = 'Crop area (${acresVal.toStringAsFixed(1)} acres) exceeds remaining available land (${_availableLandAcres.toStringAsFixed(1)} acres of ${_registeredLand.toStringAsFixed(1)} total registered acres).';
+                                            });
                                             return;
                                           }
 
                                       final cropTypeToRegister = selectedType == 'Other'
                                           ? customTypeController.text.trim()
                                           : selectedType;
-                                      if (cropTypeToRegister.isEmpty) {
-                                        setModalState(() => modalError = 'Please specify a crop variety.');
-                                        return;
-                                      }
-
                                       final sowingDateStr = sowingDateController.text.trim();
-                                      if (sowingDateStr.isEmpty) {
-                                        setModalState(() => modalError = 'Please select a sowing date.');
-                                        return;
-                                      }
 
-                                       _farmerId ??= (await _repository.getFarmerId())?.toString();
+                                      final cropRegisteredMsg = context.tr('cropRegistered');
+                                      final modalNavigator = Navigator.of(modalContext);
+                                      final rootMessenger = ScaffoldMessenger.of(context);
+
+                                      _farmerId ??= (await _repository.getFarmerId())?.toString();
 
                                       if (_farmerId == null) {
+                                        if (!modalContext.mounted) return;
                                         setModalState(() => modalError = 'Authentication required. Please log in to add crops.');
                                         return;
                                       }
 
-                                      final cropRegisteredMsg = context.tr('cropRegistered');
-
+                                      if (!modalContext.mounted) return;
                                       setModalState(() {
                                         submitting = true;
                                         modalError = null;
@@ -597,8 +835,8 @@ class _CropsScreenState extends State<CropsScreen> {
                                         );
 
                                         if (mounted) {
-                                          Navigator.pop(modalContext);
-                                          ScaffoldMessenger.of(context).showSnackBar(
+                                          modalNavigator.pop();
+                                          rootMessenger.showSnackBar(
                                             SnackBar(
                                               content: Text(cropRegisteredMsg),
                                               backgroundColor: const Color(0xFF28653F),
@@ -607,6 +845,7 @@ class _CropsScreenState extends State<CropsScreen> {
                                           _loadData();
                                         }
                                       } catch (err) {
+                                        if (!modalContext.mounted) return;
                                         setModalState(() {
                                           submitting = false;
                                           modalError = 'Failed to add crop: ${err.toString().replaceAll('Exception: ', '').replaceAll('PostgresException(message: ', '')}';
@@ -1118,14 +1357,16 @@ class _CropsScreenState extends State<CropsScreen> {
                   ),
                 ],
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Text(
                           context.tr('registeredLandholding'),
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
@@ -1133,48 +1374,88 @@ class _CropsScreenState extends State<CropsScreen> {
                             color: Color(0xFF7BC79A),
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              _registeredLandholding.toStringAsFixed(1),
-                              style: const TextStyle(
-                                fontFamily: 'Fraunces',
-                                fontSize: 26,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                              ),
+                      ),
+                      const SizedBox(width: 8),
+                      Material(
+                        color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(20),
+                        child: InkWell(
+                          key: const Key('edit_land_button'),
+                          borderRadius: BorderRadius.circular(20),
+                          onTap: _showEditLandModal,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.24)),
                             ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                context.tr('acresTotal'),
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13.5,
-                                  color: Color(0xD9FFFFFF),
-                                  fontWeight: FontWeight.w600,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.edit_note_rounded, size: 15, color: Color(0xFF7BC79A)),
+                                const SizedBox(width: 4),
+                                Text(
+                                  context.tr('editLand'),
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _registeredLand > 0.0
-                              ? (CropTranslationHelper.isTelugu(context)
-                                  ? '${_crops.length} ${context.tr('activeFieldPlots')} • ${_activeCropAcres.toStringAsFixed(1)} ఎకరాలు సాగులో (${_availableLandAcres.toStringAsFixed(1)} ఎకరాలు మిగిలి ఉంది)'
-                                  : '${_crops.length} ${context.tr('activeFieldPlots')} • ${_activeCropAcres.toStringAsFixed(1)} ac cultivated (${_availableLandAcres.toStringAsFixed(1)} ac free)')
-                              : '${_crops.length} ${context.tr('activeFieldPlots')}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xB3FFFFFF),
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        _registeredLandholding.toStringAsFixed(1),
+                        style: const TextStyle(
+                          fontFamily: 'Fraunces',
+                          fontSize: 26,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          context.tr('acresTotal'),
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            color: Color(0xD9FFFFFF),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Builder(
+                    builder: (_) {
+                      final activeCount = _activeCrops.length;
+                      final harvestedCount = _crops.length - activeCount;
+                      final harvestedNote = harvestedCount > 0 ? ' ($harvestedCount harvested)' : '';
+                      return Text(
+                        _registeredLand > 0.0
+                            ? (CropTranslationHelper.isTelugu(context)
+                                ? '$activeCount ${context.tr('activeFieldPlots')} • ${_activeCropAcres.toStringAsFixed(1)} ఎకరాలు సాగులో (${_availableLandAcres.toStringAsFixed(1)} ఎకరాలు మిగిలి ఉంది)'
+                                : '$activeCount ${context.tr('activeFieldPlots')}$harvestedNote • ${_activeCropAcres.toStringAsFixed(1)} ac cultivated (${_availableLandAcres.toStringAsFixed(1)} ac free)')
+                            : '$activeCount ${context.tr('activeFieldPlots')}$harvestedNote',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xB3FFFFFF),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -1193,7 +1474,10 @@ class _CropsScreenState extends State<CropsScreen> {
                     'Maize',
                     'Groundnut',
                     'Wheat',
+                    'Pulses',
+                    'Sugarcane',
                     'Chilli',
+                    'Turmeric',
                   ].map((filter) {
                     final isSelected = _selectedFilter == filter;
                     return Padding(
@@ -1301,14 +1585,18 @@ class _CropsScreenState extends State<CropsScreen> {
                     const Text('🌱', style: TextStyle(fontSize: 42)),
                     const SizedBox(height: 10),
                     Text(
-                      context.tr('noCropsYet'),
+                      _selectedFilter == 'All'
+                          ? context.tr('noCropsYet')
+                          : 'No ${CropTranslationHelper.translateCategory(_selectedFilter, context)} crops yet',
                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF15302A)),
                     ),
                     const SizedBox(height: 6),
                     SizedBox(
                       width: 270,
                       child: Text(
-                        context.tr('registerFirstCrop'),
+                        _selectedFilter == 'All'
+                            ? context.tr('registerFirstCrop')
+                            : 'Tap Add Crop below to register a ${CropTranslationHelper.translateCategory(_selectedFilter, context)} plot.',
                         textAlign: TextAlign.center,
                         style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4),
                       ),
@@ -1353,7 +1641,7 @@ class _CropsScreenState extends State<CropsScreen> {
     final cropType = crop['crop_type'] as String? ?? 'Crop';
     final cropName = crop['crop_name'] as String? ?? cropType;
     final acres = ((crop['acres'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(1);
-    final status = (crop['status'] as String? ?? 'Sowing');
+    final status = _effectiveCropStatus(crop);
     final activeStageIndex = getStageIndex(status);
     final sowingDate = crop['sowing_date'] as String? ?? 'N/A';
     final notes = crop['notes'] as String?;
@@ -1693,6 +1981,239 @@ class _CropsScreenState extends State<CropsScreen> {
           ),
         );
       }),
+    );
+  }
+}
+
+class _EditLandSheet extends StatefulWidget {
+  const _EditLandSheet({
+    required this.baselineLand,
+    required this.cultivatedAcres,
+    required this.harvestedAcres,
+    required this.onSave,
+  });
+
+  final double baselineLand;
+  final double cultivatedAcres;
+  final double harvestedAcres;
+  final Future<void> Function(double targetAcres) onSave;
+
+  @override
+  State<_EditLandSheet> createState() => _EditLandSheetState();
+}
+
+class _EditLandSheetState extends State<_EditLandSheet> {
+  late final TextEditingController _landController;
+  bool _saving = false;
+  String? _submitError;
+
+  @override
+  void initState() {
+    super.initState();
+    _landController = TextEditingController(
+      text: widget.baselineLand > 0 ? LandValidation.formatAcres(widget.baselineLand) : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _landController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enteredAcres = double.tryParse(_landController.text.trim());
+    final previewTotal = enteredAcres ?? widget.baselineLand;
+    final previewAvailable = LandValidation.calculateAvailableAcres(previewTotal, widget.cultivatedAcres);
+    final validationError = LandValidation.validateTotalLandUpdate(
+      enteredAcres: enteredAcres,
+      cultivatedAcres: widget.cultivatedAcres,
+      context: context,
+    );
+    final activeError = validationError ?? _submitError;
+    final canSave = !_saving && validationError == null;
+    final acUnit = CropTranslationHelper.translateUnit('ac', context);
+
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        top: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE7F4EB),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Center(child: Text('🌾', style: TextStyle(fontSize: 20))),
+                      ),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          context.tr('editLand'),
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'Fraunces',
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF15302A),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, color: Color(0xFF64748B)),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            _CropsScreenState.buildLandSummaryCardWidget(
+              context,
+              totalLand: previewTotal,
+              cultivatedAcres: widget.cultivatedAcres,
+              availableAcres: previewAvailable,
+            ),
+
+            if (widget.harvestedAcres > 0) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0FDF4),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFBBF7D0)),
+                ),
+                child: Text(
+                  '${LandValidation.formatAcres(widget.harvestedAcres)} $acUnit harvested & free to re-plant or reduce (minimum ${LandValidation.formatAcres(widget.cultivatedAcres)} $acUnit needed for active crops).',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF166534), fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+
+            Text(
+              '${context.tr('landSize')} *',
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              key: const Key('edit_land_acres_field'),
+              controller: _landController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              maxLength: 7,
+              onChanged: (_) => setState(() => _submitError = null),
+              decoration: InputDecoration(
+                counterText: '',
+                hintText: 'e.g. 150',
+                errorText: activeError,
+                errorMaxLines: 3,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.5),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+
+            Row(
+              children: [
+                Expanded(
+                  flex: 1,
+                  child: SizedBox(
+                    height: 48,
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      style: TextButton.styleFrom(
+                        backgroundColor: const Color(0xFFF1F5F9),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      child: Text(
+                        context.tr('cancel'),
+                        style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton(
+                      key: const Key('save_land_button'),
+                      onPressed: canSave
+                          ? () async {
+                              final targetAcres = enteredAcres!;
+                              setState(() {
+                                _saving = true;
+                                _submitError = null;
+                              });
+                              try {
+                                await widget.onSave(targetAcres);
+                                if (context.mounted) {
+                                  Navigator.pop(context);
+                                }
+                              } catch (err) {
+                                if (mounted) {
+                                  setState(() {
+                                    _saving = false;
+                                    _submitError = err.toString().replaceAll('Exception: ', '').trim();
+                                  });
+                                }
+                              }
+                            }
+                          : null,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: canSave ? const Color(0xFF28653F) : const Color(0xFF94A3B8),
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: const Color(0xFF94A3B8),
+                        disabledForegroundColor: Colors.white70,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        elevation: canSave ? 2 : 0,
+                      ),
+                      child: _saving
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            )
+                          : Text(
+                              context.tr('saveChanges'),
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

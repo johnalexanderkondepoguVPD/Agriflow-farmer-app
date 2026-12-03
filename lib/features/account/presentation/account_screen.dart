@@ -13,19 +13,22 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/services/connectivity_service.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/utils/form_validators.dart';
+import '../../../core/utils/land_validation.dart';
 import '../../../data/repositories/farmer_repository.dart';
 import 'widgets/pdf_generator.dart';
 
 class AccountScreen extends StatefulWidget {
   final String? initialSubView;
-  const AccountScreen({super.key, this.initialSubView});
+  final FarmerRepository? repository;
+  const AccountScreen({super.key, this.initialSubView, this.repository});
 
   @override
   State<AccountScreen> createState() => _AccountScreenState();
 }
 
 class _AccountScreenState extends State<AccountScreen> {
-  final _repository = FarmerRepository();
+  late final FarmerRepository _repository = widget.repository ?? FarmerRepository();
   final _imagePicker = ImagePicker();
 
   String _subView = 'main'; // 'main' | 'personal' | 'agri' | 'bank' | 'documents' | 'transactions' | 'terms' | 'privacy' | 'help'
@@ -36,6 +39,7 @@ class _AccountScreenState extends State<AccountScreen> {
   File? _localAvatarFile;
   int _fieldsCount = 0;
   double _totalAcres = 0.0;
+  double _cultivatedAcres = 0.0;
   String _seasonYield = '0t';
   String? _farmerId;
   bool _isLoading = true;
@@ -179,25 +183,26 @@ class _AccountScreenState extends State<AccountScreen> {
           _farmerId = p['farmer_id']?.toString();
         }
 
-        final pName = p['name'] as String? ?? 'Farmer';
+        final pName = p['name'] as String? ?? '';
         _nameController.text = pName;
-        final phoneNum = p['phone'] as String? ?? (_repository.currentUser?.phone ?? '9502662924');
-        _emailController.text = phoneNum.startsWith('+') ? phoneNum : '+91 $phoneNum';
-        _locationController.text = p['district'] as String? ?? p['village'] as String? ?? 'Kurnool';
-        _addressController.text = p['village'] != null
-            ? '${p['village']}, ${p['district'] ?? 'Kurnool'}, Andhra Pradesh 518004'
-            : 'Sri Siva Sai Seeds, Kurnool, Andhra Pradesh, 518004';
+        final phoneNum = p['phone'] as String? ?? (_repository.currentUser?.phone ?? '');
+        _emailController.text = phoneNum.isEmpty
+            ? ''
+            : (phoneNum.startsWith('+') ? phoneNum : '+91 $phoneNum');
+        final district = (p['district'] as String? ?? '').trim();
+        final village = (p['village'] as String? ?? '').trim();
+        final fullAddress = (p['address'] as String? ?? '').trim();
+        _locationController.text = district.isNotEmpty ? district : village;
+        _addressController.text = fullAddress.isNotEmpty
+            ? fullAddress
+            : [village, district].where((s) => s.isNotEmpty).join(', ');
 
         final land = (p['acres_of_land'] as num?)?.toDouble() ?? 0.0;
         _landSizeController.text = land > 0 ? land.toString() : '0.0';
         _totalAcres = land;
 
-        if (_primaryCropController.text.isEmpty) {
-          _primaryCropController.text = 'Cotton';
-        }
-        if (_secondaryCropController.text.isEmpty) {
-          _secondaryCropController.text = 'Chilli';
-        }
+        _primaryCropController.text = (p['primary_crop'] as String? ?? '').trim();
+        _secondaryCropController.text = (p['secondary_crop'] as String? ?? '').trim();
 
         // SSS-014: Capture original baseline values so "Save Changes" is only enabled when modified
         _origName = _nameController.text;
@@ -240,6 +245,7 @@ class _AccountScreenState extends State<AccountScreen> {
         await Future.wait([
           _repository.getCrops(_farmerId!).then((cropsData) {
             _fieldsCount = cropsData.length;
+            _cultivatedAcres = LandValidation.calculateCultivatedAcres(cropsData);
             final acresSum = cropsData.fold<double>(0.0, (acc, c) => acc + ((c['acres'] as num?)?.toDouble() ?? 0.0));
             // SSS-012: Registered land from profile (acres_of_land) is the authoritative source of truth.
             // Only fallback to sum of crops if registered land was unrecorded (0.0).
@@ -551,42 +557,49 @@ class _AccountScreenState extends State<AccountScreen> {
   // Personal Info Form Save
   Future<void> _handleSavePersonal() async {
     final name = _nameController.text.trim();
-    if (name.isEmpty) {
+    final location = _locationController.text.trim();
+    final address = _addressController.text.trim();
+
+    final firstErr = FormValidators.validateFullName(name) ??
+        FormValidators.validateOptionalLocation(location) ??
+        FormValidators.validateOptionalFullAddress(address);
+    if (firstErr != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Full name is required.'), backgroundColor: AppColors.alert),
+        SnackBar(content: Text(firstErr), backgroundColor: AppColors.alert),
       );
       return;
     }
 
     setState(() => _savingPersonal = true);
     try {
-      await _repository.updateProfile({
-        'name': name,
-        'district': _locationController.text.trim(),
-        'village': _addressController.text.trim().split(',').first.trim(),
-      });
+      await _repository.requestPersonalChange(
+        name: name,
+        district: location.isEmpty ? null : location,
+        village: address.isEmpty ? null : address.split(',').first.trim(),
+        address: address.isEmpty ? null : address,
+      );
       if (mounted) {
         setState(() {
-          _origName = _nameController.text;
-          _origLocation = _locationController.text;
-          _origAddress = _addressController.text;
+          // Keep verified values on display until Admin approves the request
+          _nameController.text = _origName;
+          _locationController.text = _origLocation;
+          _addressController.text = _origAddress;
           _isEditingPersonal = false;
-          _subView = 'main'; // Returns back to previous screen
         });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Personal information updated successfully.'),
+            content: Text('Personal details change request submitted. Pending Admin approval.'),
             backgroundColor: AppColors.canopy,
             behavior: SnackBarBehavior.floating,
           ),
         );
-        _loadFarmerAccountData();
+        await _loadFarmerAccountData();
       }
     } catch (e) {
       if (mounted) {
         final cleanMsg = e.toString().replaceFirst('Exception: ', '').replaceFirst('ApiException: ', '').trim();
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(cleanMsg.isNotEmpty ? cleanMsg : 'Failed to update personal info.'), backgroundColor: AppColors.alert),
+          SnackBar(content: Text(cleanMsg.isNotEmpty ? cleanMsg : 'Failed to request personal info update.'), backgroundColor: AppColors.alert),
         );
       }
     } finally {
@@ -604,21 +617,37 @@ class _AccountScreenState extends State<AccountScreen> {
       return;
     }
     final size = double.tryParse(rawSize);
-    if (size == null || size <= 0) {
+    final validationError = LandValidation.validateTotalLandUpdate(
+      enteredAcres: size,
+      cultivatedAcres: _cultivatedAcres,
+      context: context,
+    );
+    final cropValidationError = FormValidators.validateOptionalCropField(
+          _primaryCropController.text,
+          fieldLabel: 'Primary crop',
+        ) ??
+        FormValidators.validateOptionalCropField(
+          _secondaryCropController.text,
+          fieldLabel: 'Secondary crop',
+          otherCropToCompare: _primaryCropController.text,
+        );
+    final firstErr = validationError ?? cropValidationError;
+    if (firstErr != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a valid land size in acres.'), backgroundColor: AppColors.alert),
+        SnackBar(content: Text(firstErr), backgroundColor: AppColors.alert),
       );
       return;
     }
+    final validSize = size!;
 
     setState(() => _savingAgri = true);
     try {
       await _repository.updateProfile({
-        'acres_of_land': size,
+        'acres_of_land': validSize,
       });
       if (mounted) {
         setState(() {
-          _totalAcres = size;
+          _totalAcres = validSize;
           _origLandSize = _landSizeController.text;
           _origSoilType = _soilType;
           _origIrrigationType = _irrigationType;
@@ -662,61 +691,20 @@ class _AccountScreenState extends State<AccountScreen> {
     required void Function(bool) onSubmitting,
   }) async {
     final acc = accountNumber.trim();
-    final confirmAcc = confirmAccountNumber.trim();
     final bank = bankName.trim();
     final ifsc = ifscCode.trim().toUpperCase();
     final upi = upiId.trim();
 
-    // 1. Bank Name validation
-    if (bank.isEmpty) {
-      setSheetState(() => onError('Bank name is required.'));
-      return;
-    }
-    if (bank.length < 2) {
-      setSheetState(() => onError('Please enter a valid bank name.'));
-      return;
-    }
-
-    // 2. Account Number: Digits only, 9-18 digits, no asterisks
-    if (acc.isEmpty) {
-      setSheetState(() => onError('Account number is required.'));
-      return;
-    }
-    if (acc.contains('*')) {
-      setSheetState(() => onError('Please enter your full unmasked account number.'));
-      return;
-    }
-
-    final digitsOnlyRegex = RegExp(r'^\d{9,18}$');
-    if (!digitsOnlyRegex.hasMatch(acc)) {
-      setSheetState(() => onError('Account number must contain 9–18 digits.'));
-      return;
-    }
-
-    // 3. Confirm Account: Must match exactly
-    if (confirmAcc.isEmpty) {
-      setSheetState(() => onError('Please re-enter your account number.'));
-      return;
-    }
-    if (acc != confirmAcc) {
-      setSheetState(() => onError('Account numbers do not match.'));
-      return;
-    }
-
-    // 4. IFSC format validation: 4 letters + '0' + 6 alphanumeric
-    if (ifsc.isEmpty) {
-      setSheetState(() => onError('IFSC code is required.'));
-      return;
-    }
-    final ifscRegex = RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$');
-    if (!ifscRegex.hasMatch(ifsc)) {
-      setSheetState(() => onError('Please enter a valid IFSC code.'));
-      return;
-    }
-
-    // 5. UPI ID: Optional, format check if provided
-    if (upi.isNotEmpty && (!upi.contains('@') || upi.length < 3)) {
-      setSheetState(() => onError('Please enter a valid UPI ID (e.g. yourname@upi).'));
+    final firstErr = FormValidators.validateBankName(bank) ??
+        FormValidators.validateBankAccountNumber(acc) ??
+        FormValidators.validateConfirmAccountNumber(
+          accountNumber: acc,
+          confirmAccountNumber: confirmAccountNumber,
+        ) ??
+        FormValidators.validateIfscCode(ifsc) ??
+        FormValidators.validateOptionalUpiId(upi);
+    if (firstErr != null) {
+      setSheetState(() => onError(firstErr));
       return;
     }
 
@@ -777,6 +765,12 @@ class _AccountScreenState extends State<AccountScreen> {
     final reqUpiIdController = TextEditingController(text: existingUpi);
     bool obscureAcc = true;
     bool obscureConfirm = true;
+    bool submitted = false;
+    bool bankTouched = false;
+    bool accTouched = false;
+    bool confirmTouched = false;
+    bool ifscTouched = false;
+    bool upiTouched = false;
     String? sheetError;
     bool isSubmitting = false;
 
@@ -790,6 +784,24 @@ class _AccountScreenState extends State<AccountScreen> {
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
+            final bankError = (submitted || bankTouched)
+                ? FormValidators.validateBankName(reqBankNameController.text)
+                : null;
+            final accError = (submitted || accTouched)
+                ? FormValidators.validateBankAccountNumber(reqAccountNumberController.text)
+                : null;
+            final confirmAccError = (submitted || confirmTouched)
+                ? FormValidators.validateConfirmAccountNumber(
+                    accountNumber: reqAccountNumberController.text,
+                    confirmAccountNumber: reqConfirmAccountNumberController.text,
+                  )
+                : null;
+            final ifscError = (submitted || ifscTouched)
+                ? FormValidators.validateIfscCode(reqIfscController.text)
+                : null;
+            final upiError = (submitted || upiTouched)
+                ? FormValidators.validateOptionalUpiId(reqUpiIdController.text)
+                : null;
             return Padding(
               padding: EdgeInsets.only(
                 left: 20,
@@ -879,10 +891,17 @@ class _AccountScreenState extends State<AccountScreen> {
                     Text('Bank Name *', style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF64748B))),
                     const SizedBox(height: 6),
                     TextField(
+                      key: const Key('bank_name_field'),
                       controller: reqBankNameController,
+                      onChanged: (_) => setSheetState(() {
+                        bankTouched = true;
+                        sheetError = null;
+                      }),
                       style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w600),
                       decoration: InputDecoration(
                         hintText: 'e.g. State Bank of India, HDFC Bank',
+                        errorText: bankError,
+                        errorMaxLines: 2,
                         prefixIcon: const Icon(Icons.account_balance_outlined, size: 18, color: Color(0xFF94A3B8)),
                         contentPadding: const EdgeInsets.all(12),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
@@ -897,12 +916,19 @@ class _AccountScreenState extends State<AccountScreen> {
                     ),
                     const SizedBox(height: 6),
                     TextField(
+                      key: const Key('bank_account_field'),
                       controller: reqAccountNumberController,
                       keyboardType: TextInputType.number,
                       obscureText: obscureAcc,
+                      onChanged: (_) => setSheetState(() {
+                        accTouched = true;
+                        sheetError = null;
+                      }),
                       style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 1),
                       decoration: InputDecoration(
                         hintText: 'Enter 9–18 digit account number',
+                        errorText: accError,
+                        errorMaxLines: 2,
                         prefixIcon: const Icon(Icons.pin_outlined, size: 18, color: Color(0xFF94A3B8)),
                         suffixIcon: IconButton(
                           icon: Icon(obscureAcc ? Icons.visibility_off_rounded : Icons.visibility_rounded, size: 18, color: const Color(0xFF64748B)),
@@ -921,12 +947,19 @@ class _AccountScreenState extends State<AccountScreen> {
                     ),
                     const SizedBox(height: 6),
                     TextField(
+                      key: const Key('bank_confirm_account_field'),
                       controller: reqConfirmAccountNumberController,
                       keyboardType: TextInputType.number,
                       obscureText: obscureConfirm,
+                      onChanged: (_) => setSheetState(() {
+                        confirmTouched = true;
+                        sheetError = null;
+                      }),
                       style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 1),
                       decoration: InputDecoration(
                         hintText: 'Re-enter account number to confirm',
+                        errorText: confirmAccError,
+                        errorMaxLines: 2,
                         prefixIcon: const Icon(Icons.lock_outline, size: 18, color: Color(0xFF94A3B8)),
                         suffixIcon: IconButton(
                           icon: Icon(obscureConfirm ? Icons.visibility_off_rounded : Icons.visibility_rounded, size: 18, color: const Color(0xFF64748B)),
@@ -942,11 +975,18 @@ class _AccountScreenState extends State<AccountScreen> {
                     Text('IFSC Code *', style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF64748B))),
                     const SizedBox(height: 6),
                     TextField(
+                      key: const Key('bank_ifsc_field'),
                       controller: reqIfscController,
                       textCapitalization: TextCapitalization.characters,
+                      onChanged: (_) => setSheetState(() {
+                        ifscTouched = true;
+                        sheetError = null;
+                      }),
                       style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 0.5),
                       decoration: InputDecoration(
                         hintText: 'e.g. SBIN0001234',
+                        errorText: ifscError,
+                        errorMaxLines: 2,
                         prefixIcon: const Icon(Icons.tag_rounded, size: 18, color: Color(0xFF94A3B8)),
                         contentPadding: const EdgeInsets.all(12),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
@@ -958,10 +998,17 @@ class _AccountScreenState extends State<AccountScreen> {
                     Text('UPI ID (Optional)', style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF64748B))),
                     const SizedBox(height: 6),
                     TextField(
+                      key: const Key('bank_upi_field'),
                       controller: reqUpiIdController,
+                      onChanged: (_) => setSheetState(() {
+                        upiTouched = true;
+                        sheetError = null;
+                      }),
                       style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w600),
                       decoration: InputDecoration(
                         hintText: 'e.g. yourname@upi',
+                        errorText: upiError,
+                        errorMaxLines: 2,
                         prefixIcon: const Icon(Icons.alternate_email_rounded, size: 18, color: Color(0xFF94A3B8)),
                         contentPadding: const EdgeInsets.all(12),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
@@ -1005,7 +1052,9 @@ class _AccountScreenState extends State<AccountScreen> {
                         ),
                         onPressed: isSubmitting
                             ? null
-                            : () => _handleSaveBankRequest(
+                            : () {
+                                setSheetState(() => submitted = true);
+                                _handleSaveBankRequest(
                                   sheetContext: sheetContext,
                                   setSheetState: setSheetState,
                                   bankName: reqBankNameController.text,
@@ -1016,7 +1065,8 @@ class _AccountScreenState extends State<AccountScreen> {
                                   isInitialSetup: isInitialSetup,
                                   onError: (msg) => sheetError = msg,
                                   onSubmitting: (val) => isSubmitting = val,
-                                ),
+                                );
+                              },
                         child: isSubmitting
                             ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                             : Text(
@@ -1639,18 +1689,121 @@ class _AccountScreenState extends State<AccountScreen> {
     );
   }
 
+  Widget _buildChangeRequestStatusBanner({
+    required bool isPending,
+    required bool isRejected,
+    required String pendingTitle,
+    required String pendingBody,
+    String? requestedAt,
+    required String rejectedTitle,
+    required String rejectedBody,
+  }) {
+    if (!isPending && !isRejected) return const SizedBox.shrink();
+    final Color bgColor = isPending ? const Color(0xFFFEF3C7) : const Color(0xFFFEE2E2);
+    final Color borderColor = isPending ? const Color(0xFFF59E0B) : AppColors.alert;
+    final Color iconAndBadgeColor = isPending ? const Color(0xFFD97706) : AppColors.alert;
+    final Color titleColor = isPending ? const Color(0xFFB45309) : const Color(0xFF991B1B);
+    final Color bodyColor = isPending ? const Color(0xFF92400E) : const Color(0xFF7F1D1D);
+
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: borderColor, width: 1.5),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    isPending ? Icons.hourglass_top_rounded : Icons.error_outline_rounded,
+                    color: iconAndBadgeColor,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isPending ? pendingTitle : rejectedTitle,
+                      style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w800, color: titleColor),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: iconAndBadgeColor,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      isPending ? 'PENDING' : 'REJECTED',
+                      style: GoogleFonts.manrope(fontSize: 10, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: 0.5),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                isPending ? pendingBody : rejectedBody,
+                style: GoogleFonts.manrope(fontSize: 12.5, fontWeight: FontWeight.w500, color: bodyColor, height: 1.4),
+              ),
+              if (isPending && requestedAt != null && requestedAt.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Submitted: ${requestedAt.split('T').first}',
+                  style: GoogleFonts.manrope(fontSize: 11, fontWeight: FontWeight.w600, color: titleColor),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
   // 1. Personal Information Sub-view
   Widget _buildPersonalInfoView() {
-    final farmerName = _nameController.text.isNotEmpty ? _nameController.text : 'Asha';
+    final pendingPersonalReq = _profile?['pending_personal_request'] as Map<String, dynamic>?;
+    final personalStatus = (pendingPersonalReq?['status'] as String? ?? '').toLowerCase();
+    final isPersonalPending = personalStatus == 'pending';
+    final isPersonalRejected = personalStatus == 'rejected';
+    final effectiveEditing = _isEditingPersonal && !isPersonalPending;
+
+    final farmerName = _nameController.text.isNotEmpty ? _nameController.text : 'Farmer';
     final initials = farmerName.split(' ').map((n) => n.isNotEmpty ? n[0] : '').take(2).join().toUpperCase();
+    final nameError = effectiveEditing
+        ? FormValidators.validateFullName(_nameController.text)
+        : null;
+    final locationError = effectiveEditing
+        ? FormValidators.validateOptionalLocation(_locationController.text)
+        : null;
+    final addressError = effectiveEditing
+        ? FormValidators.validateOptionalFullAddress(_addressController.text)
+        : null;
+    final hasPersonalError =
+        nameError != null || locationError != null || addressError != null;
+
+    final requestedParts = <String>[
+      if ((pendingPersonalReq?['name'] as String? ?? '').trim().isNotEmpty)
+        'Name: ${pendingPersonalReq!['name']}',
+      if ((pendingPersonalReq?['district'] as String? ?? '').trim().isNotEmpty)
+        'Location: ${pendingPersonalReq!['district']}',
+      if ((pendingPersonalReq?['address'] as String? ?? '').trim().isNotEmpty)
+        'Address: ${pendingPersonalReq!['address']}',
+    ];
+    final requestedSummary = requestedParts.isEmpty ? 'updated personal information' : requestedParts.join(' • ');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildSubHeader(
           context.tr('personalInfo'),
-          showEdit: true,
-          isEditing: _isEditingPersonal,
+          showEdit: !isPersonalPending,
+          isEditing: effectiveEditing,
           onEditTap: () => setState(() {
             if (_isEditingPersonal) {
               _nameController.text = _origName;
@@ -1661,6 +1814,19 @@ class _AccountScreenState extends State<AccountScreen> {
           }),
         ),
         const SizedBox(height: 16),
+        _buildChangeRequestStatusBanner(
+          isPending: isPersonalPending,
+          isRejected: isPersonalRejected,
+          pendingTitle: 'Personal Info Change Under Admin Review',
+          pendingBody:
+              'Your requested update ($requestedSummary) is currently being verified by Sri Siva Sai Seeds administration. Your verified details remain active until approved.',
+          requestedAt: pendingPersonalReq?['requested_at']?.toString(),
+          rejectedTitle: 'Personal Info Change Rejected',
+          rejectedBody: pendingPersonalReq?['admin_notes'] != null &&
+                  pendingPersonalReq!['admin_notes'].toString().trim().isNotEmpty
+              ? 'Admin Reason: ${pendingPersonalReq['admin_notes']}'
+              : 'Your previous personal details change request was not approved. Please verify your details and submit a new request.',
+        ),
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
@@ -1748,19 +1914,22 @@ class _AccountScreenState extends State<AccountScreen> {
               Text('${context.tr('fullName')} *', style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF8B9689))),
               const SizedBox(height: 6),
               TextField(
+                key: const Key('personal_name_field'),
                 controller: _nameController,
-                readOnly: !_isEditingPersonal,
+                readOnly: !effectiveEditing,
                 style: GoogleFonts.manrope(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
-                  color: !_isEditingPersonal ? const Color(0xFF334155) : const Color(0xFF0F172A),
+                  color: !effectiveEditing ? const Color(0xFF334155) : const Color(0xFF0F172A),
                 ),
                 decoration: InputDecoration(
-                  fillColor: !_isEditingPersonal ? const Color(0xFFF8FAFC) : Colors.white,
+                  fillColor: !effectiveEditing ? const Color(0xFFF8FAFC) : Colors.white,
                   filled: true,
+                  errorText: nameError,
+                  errorMaxLines: 2,
                   contentPadding: const EdgeInsets.all(12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: !_isEditingPersonal ? const Color(0xFFE2E8F0) : AppColors.canopy)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: !effectiveEditing ? const Color(0xFFE2E8F0) : AppColors.canopy)),
                 ),
               ),
               const SizedBox(height: 14),
@@ -1785,19 +1954,22 @@ class _AccountScreenState extends State<AccountScreen> {
               Text('${context.tr('location')} (Optional)', style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF8B9689))),
               const SizedBox(height: 6),
               TextField(
+                key: const Key('personal_location_field'),
                 controller: _locationController,
-                readOnly: !_isEditingPersonal,
+                readOnly: !effectiveEditing,
                 style: GoogleFonts.manrope(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
-                  color: !_isEditingPersonal ? const Color(0xFF334155) : const Color(0xFF0F172A),
+                  color: !effectiveEditing ? const Color(0xFF334155) : const Color(0xFF0F172A),
                 ),
                 decoration: InputDecoration(
-                  fillColor: !_isEditingPersonal ? const Color(0xFFF8FAFC) : Colors.white,
+                  fillColor: !effectiveEditing ? const Color(0xFFF8FAFC) : Colors.white,
                   filled: true,
+                  errorText: locationError,
+                  errorMaxLines: 2,
                   contentPadding: const EdgeInsets.all(12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: !_isEditingPersonal ? const Color(0xFFE2E8F0) : AppColors.canopy)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: !effectiveEditing ? const Color(0xFFE2E8F0) : AppColors.canopy)),
                 ),
               ),
               const SizedBox(height: 14),
@@ -1805,37 +1977,62 @@ class _AccountScreenState extends State<AccountScreen> {
               Text('${context.tr('fullAddress')} (Optional)', style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF8B9689))),
               const SizedBox(height: 6),
               TextField(
+                key: const Key('personal_address_field'),
                 controller: _addressController,
-                readOnly: !_isEditingPersonal,
+                readOnly: !effectiveEditing,
                 maxLines: 3,
                 style: GoogleFonts.manrope(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
-                  color: !_isEditingPersonal ? const Color(0xFF334155) : const Color(0xFF0F172A),
+                  color: !effectiveEditing ? const Color(0xFF334155) : const Color(0xFF0F172A),
                 ),
                 decoration: InputDecoration(
-                  fillColor: !_isEditingPersonal ? const Color(0xFFF8FAFC) : Colors.white,
+                  fillColor: !effectiveEditing ? const Color(0xFFF8FAFC) : Colors.white,
                   filled: true,
+                  errorText: addressError,
+                  errorMaxLines: 2,
                   contentPadding: const EdgeInsets.all(12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: !_isEditingPersonal ? const Color(0xFFE2E8F0) : AppColors.canopy)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: !effectiveEditing ? const Color(0xFFE2E8F0) : AppColors.canopy)),
                 ),
               ),
-              if (_isEditingPersonal) ...[
-                const SizedBox(height: 18),
+              if (effectiveEditing) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0F9FF),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFBAE6FD)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.admin_panel_settings_outlined, size: 16, color: Color(0xFF0369A1)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Changes require Admin approval before replacing your verified profile.',
+                          style: GoogleFonts.manrope(fontSize: 11.5, fontWeight: FontWeight.w600, color: const Color(0xFF0369A1)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
                   height: 48,
                   child: ElevatedButton(
+                    key: const Key('personal_save_changes_button'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: (!_savingPersonal && _isPersonalDirty) ? AppColors.canopyDeep : const Color(0xFFCBD5E1),
+                      backgroundColor: (!_savingPersonal && _isPersonalDirty && !hasPersonalError) ? AppColors.canopyDeep : const Color(0xFFCBD5E1),
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
-                    onPressed: (!_savingPersonal && _isPersonalDirty) ? _handleSavePersonal : null,
+                    onPressed: (!_savingPersonal && _isPersonalDirty && !hasPersonalError) ? _handleSavePersonal : null,
                     child: _savingPersonal
                         ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                        : Text(context.tr('saveChanges'), style: GoogleFonts.manrope(fontSize: 15, fontWeight: FontWeight.w700)),
+                        : Text('Request Personal Info Change', style: GoogleFonts.manrope(fontSize: 15, fontWeight: FontWeight.w700)),
                   ),
                 ),
               ],
@@ -1848,6 +2045,34 @@ class _AccountScreenState extends State<AccountScreen> {
 
   // 2. Agricultural Details Sub-view
   Widget _buildAgriDetailsView() {
+    final enteredLand = double.tryParse(_landSizeController.text.trim());
+    final landValidationError = _isEditingAgri
+        ? LandValidation.validateTotalLandUpdate(
+            enteredAcres: enteredLand,
+            cultivatedAcres: _cultivatedAcres,
+            context: context,
+          )
+        : null;
+    final primaryCropError = _isEditingAgri
+        ? FormValidators.validateOptionalCropField(
+            _primaryCropController.text,
+            fieldLabel: 'Primary crop',
+          )
+        : null;
+    final secondaryCropError = _isEditingAgri
+        ? FormValidators.validateOptionalCropField(
+            _secondaryCropController.text,
+            fieldLabel: 'Secondary crop',
+            otherCropToCompare: _primaryCropController.text,
+          )
+        : null;
+    final hasAgriError = landValidationError != null ||
+        primaryCropError != null ||
+        secondaryCropError != null;
+    final previewAvailable = _isEditingAgri && enteredLand != null && landValidationError == null && _cultivatedAcres > 0
+        ? LandValidation.calculateAvailableAcres(enteredLand, _cultivatedAcres)
+        : null;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1880,6 +2105,7 @@ class _AccountScreenState extends State<AccountScreen> {
               Text('${context.tr('landSize')} *', style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF8B9689))),
               const SizedBox(height: 6),
               TextField(
+                key: const Key('agri_land_size_field'),
                 controller: _landSizeController,
                 readOnly: !_isEditingAgri,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -1891,6 +2117,12 @@ class _AccountScreenState extends State<AccountScreen> {
                 decoration: InputDecoration(
                   fillColor: !_isEditingAgri ? const Color(0xFFF8FAFC) : Colors.white,
                   filled: true,
+                  errorText: landValidationError,
+                  errorMaxLines: 3,
+                  helperText: previewAvailable != null
+                      ? '${LandValidation.formatAcres(_cultivatedAcres)} ${context.tr('cultivated')} • ${LandValidation.formatAcres(previewAvailable)} ${context.tr('available')}'
+                      : null,
+                  helperMaxLines: 2,
                   contentPadding: const EdgeInsets.all(12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
                   enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: !_isEditingAgri ? const Color(0xFFE2E8F0) : AppColors.canopy)),
@@ -1965,6 +2197,7 @@ class _AccountScreenState extends State<AccountScreen> {
               Text('${context.tr('primaryCrop')} (Optional)', style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF8B9689))),
               const SizedBox(height: 6),
               TextField(
+                key: const Key('agri_primary_crop_field'),
                 controller: _primaryCropController,
                 readOnly: !_isEditingAgri,
                 style: GoogleFonts.manrope(
@@ -1975,6 +2208,8 @@ class _AccountScreenState extends State<AccountScreen> {
                 decoration: InputDecoration(
                   fillColor: !_isEditingAgri ? const Color(0xFFF8FAFC) : Colors.white,
                   filled: true,
+                  errorText: primaryCropError,
+                  errorMaxLines: 2,
                   contentPadding: const EdgeInsets.all(12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
                   enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: !_isEditingAgri ? const Color(0xFFE2E8F0) : AppColors.canopy)),
@@ -1985,6 +2220,7 @@ class _AccountScreenState extends State<AccountScreen> {
               Text('${context.tr('secondaryCrop')} (Optional)', style: GoogleFonts.manrope(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF8B9689))),
               const SizedBox(height: 6),
               TextField(
+                key: const Key('agri_secondary_crop_field'),
                 controller: _secondaryCropController,
                 readOnly: !_isEditingAgri,
                 style: GoogleFonts.manrope(
@@ -1995,6 +2231,8 @@ class _AccountScreenState extends State<AccountScreen> {
                 decoration: InputDecoration(
                   fillColor: !_isEditingAgri ? const Color(0xFFF8FAFC) : Colors.white,
                   filled: true,
+                  errorText: secondaryCropError,
+                  errorMaxLines: 2,
                   contentPadding: const EdgeInsets.all(12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
                   enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: !_isEditingAgri ? const Color(0xFFE2E8F0) : AppColors.canopy)),
@@ -2006,12 +2244,13 @@ class _AccountScreenState extends State<AccountScreen> {
                   width: double.infinity,
                   height: 48,
                   child: ElevatedButton(
+                    key: const Key('agri_save_changes_button'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: (!_savingAgri && _isAgriDirty) ? AppColors.canopyDeep : const Color(0xFFCBD5E1),
+                      backgroundColor: (!_savingAgri && _isAgriDirty && !hasAgriError) ? AppColors.canopyDeep : const Color(0xFFCBD5E1),
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
-                    onPressed: (!_savingAgri && _isAgriDirty) ? _handleSaveAgri : null,
+                    onPressed: (!_savingAgri && _isAgriDirty && !hasAgriError) ? _handleSaveAgri : null,
                     child: _savingAgri
                         ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                         : Text(context.tr('saveChanges'), style: GoogleFonts.manrope(fontSize: 15, fontWeight: FontWeight.w700)),
@@ -2083,110 +2322,22 @@ class _AccountScreenState extends State<AccountScreen> {
         _buildSubHeader(context.tr('bankDetails')),
         const SizedBox(height: 16),
 
-        // 1. Pending Request Banner (Amber)
-        if (isPending) ...[
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFEF3C7),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFF59E0B), width: 1.5),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.hourglass_top_rounded, color: Color(0xFFD97706), size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        hasActiveBank ? 'Bank Change Request Under Review' : 'Bank Details Under Verification',
-                        style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w800, color: const Color(0xFFB45309)),
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFD97706),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        'PENDING',
-                        style: GoogleFonts.manrope(fontSize: 10, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: 0.5),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  hasActiveBank
-                      ? 'Your requested change to ${pendingReq?['bank_name'] ?? 'bank'} (${pendingReq?['masked_account_number'] ?? 'account'}) is currently being verified by Sri Siva Sai Seeds administration. Existing details remain active until approved.'
-                      : 'Your bank details for ${pendingReq?['bank_name'] ?? 'bank'} (${pendingReq?['masked_account_number'] ?? 'account'}) have been submitted and are being verified by Sri Siva Sai Seeds administration. Payouts will be enabled once approved.',
-                  style: GoogleFonts.manrope(fontSize: 12.5, fontWeight: FontWeight.w500, color: const Color(0xFF92400E), height: 1.4),
-                ),
-                if (pendingReq?['requested_at'] != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'Submitted: ${pendingReq!['requested_at'].toString().split('T').first}',
-                    style: GoogleFonts.manrope(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0xFFB45309)),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-        ] else if (isRejected) ...[
-          // 2. Rejected Request Banner (Red)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFEE2E2),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.alert, width: 1.5),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.error_outline_rounded, color: AppColors.alert, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        hasActiveBank ? 'Previous Request Rejected' : 'Bank Details Verification Rejected',
-                        style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w800, color: const Color(0xFF991B1B)),
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: AppColors.alert,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        'REJECTED',
-                        style: GoogleFonts.manrope(fontSize: 10, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: 0.5),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  pendingReq?['admin_notes'] != null && pendingReq!['admin_notes'].toString().isNotEmpty
-                      ? 'Admin Reason: ${pendingReq['admin_notes']}'
-                      : (hasActiveBank
-                          ? 'Your previous bank change request was not approved. Active bank details remain unchanged. Please verify your details and submit a new request.'
-                          : 'Your bank details submission was not approved. Please verify your account number and IFSC code and re-submit.'),
-                  style: GoogleFonts.manrope(fontSize: 12.5, fontWeight: FontWeight.w500, color: const Color(0xFF7F1D1D), height: 1.4),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-        ],
+        // 1. Pending / Rejected Bank Change Request Banner
+        _buildChangeRequestStatusBanner(
+          isPending: isPending,
+          isRejected: isRejected,
+          pendingTitle: hasActiveBank ? 'Bank Change Request Under Review' : 'Bank Details Under Verification',
+          pendingBody: hasActiveBank
+              ? 'Your requested change to ${pendingReq?['bank_name'] ?? 'bank'} (${pendingReq?['masked_account_number'] ?? 'account'}) is currently being verified by Sri Siva Sai Seeds administration. Existing details remain active until approved.'
+              : 'Your bank details for ${pendingReq?['bank_name'] ?? 'bank'} (${pendingReq?['masked_account_number'] ?? 'account'}) have been submitted and are being verified by Sri Siva Sai Seeds administration. Payouts will be enabled once approved.',
+          requestedAt: pendingReq?['requested_at']?.toString(),
+          rejectedTitle: hasActiveBank ? 'Previous Request Rejected' : 'Bank Details Verification Rejected',
+          rejectedBody: pendingReq?['admin_notes'] != null && pendingReq!['admin_notes'].toString().isNotEmpty
+              ? 'Admin Reason: ${pendingReq['admin_notes']}'
+              : (hasActiveBank
+                  ? 'Your previous bank change request was not approved. Active bank details remain unchanged. Please verify your details and submit a new request.'
+                  : 'Your bank details submission was not approved. Please verify your account number and IFSC code and re-submit.'),
+        ),
 
         // 3. Main Bank Card (Active Approved vs Empty State for New Farmer)
         if (hasActiveBank) ...[
@@ -2370,9 +2521,12 @@ class _AccountScreenState extends State<AccountScreen> {
                     children: [
                       const Icon(Icons.verified_outlined, size: 16, color: Color(0xFF16A34A)),
                       const SizedBox(width: 8),
-                      Text(
-                        'Direct Payouts • 256-bit Secure • Admin Verified',
-                        style: GoogleFonts.manrope(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0xFF475569)),
+                      Flexible(
+                        child: Text(
+                          'Direct Payouts • 256-bit Secure • Admin Verified',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.manrope(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0xFF475569)),
+                        ),
                       ),
                     ],
                   ),

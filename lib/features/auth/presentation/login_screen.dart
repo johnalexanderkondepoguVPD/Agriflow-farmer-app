@@ -8,11 +8,14 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/utils/form_validators.dart';
 import '../../../data/repositories/farmer_repository.dart';
 import '../../../platform/credentials/credential_manager_service.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final FarmerRepository? repository;
+
+  const LoginScreen({super.key, this.repository});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -24,10 +27,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _repository = FarmerRepository();
+  late final FarmerRepository _repository = widget.repository ?? FarmerRepository();
 
   bool _showPassword = false;
   bool _isLoading = false;
+  bool _submittedOnce = false;
+  bool _phoneTouched = false;
+  bool _passwordTouched = false;
+  String? _phoneError;
+  String? _passwordError;
   String _errorMsg = '';
 
   @override
@@ -49,18 +57,18 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handleLogin() async {
-    final cleanPhone = _phoneController.text.trim();
+    final normalizedPhone = FormValidators.normalizeMobileInput(_phoneController.text);
     final password = _passwordController.text;
 
-    if (cleanPhone.isEmpty) {
+    final phoneErr = FormValidators.validateLoginMobile(_phoneController.text);
+    final passErr = FormValidators.validateLoginPassword(password);
+
+    if (phoneErr != null || passErr != null) {
       setState(() {
-        _errorMsg = 'Please enter your mobile number.';
-      });
-      return;
-    }
-    if (password.isEmpty) {
-      setState(() {
-        _errorMsg = 'Please enter your password.';
+        _submittedOnce = true;
+        _phoneError = phoneErr;
+        _passwordError = passErr;
+        _errorMsg = phoneErr ?? passErr!;
       });
       return;
     }
@@ -68,15 +76,17 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() {
       _isLoading = true;
       _errorMsg = '';
+      _phoneError = null;
+      _passwordError = null;
     });
 
     try {
-      final res = await _repository.signInWithMobileOrEmail(cleanPhone, password);
+      final res = await _repository.signInWithMobileOrEmail(normalizedPhone, password);
 
       if (res.user != null) {
         // Offer to store credentials in Google Password Manager / Android Credential Manager
         await CredentialManagerService.saveCredential(
-          username: cleanPhone,
+          username: normalizedPhone,
           password: password,
         );
 
@@ -529,7 +539,10 @@ class _LoginScreenState extends State<LoginScreen> {
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppColors.line, width: 1.5),
+                        border: Border.all(
+                          color: _phoneError != null ? const Color(0xFFDC2626) : AppColors.line,
+                          width: 1.5,
+                        ),
                       ),
                       child: Row(
                         children: [
@@ -553,6 +566,16 @@ class _LoginScreenState extends State<LoginScreen> {
                                 AutofillHints.telephoneNumber,
                                 AutofillHints.username,
                               ],
+                              onChanged: (val) {
+                                final err = (_submittedOnce || _phoneTouched)
+                                    ? FormValidators.validateLoginMobile(val)
+                                    : null;
+                                setState(() {
+                                  _phoneTouched = true;
+                                  _phoneError = err;
+                                  if (_errorMsg.isNotEmpty) _errorMsg = '';
+                                });
+                              },
                               style: GoogleFonts.manrope(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
@@ -576,6 +599,17 @@ class _LoginScreenState extends State<LoginScreen> {
                         ],
                       ),
                     ),
+                    if (_phoneError != null) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        _phoneError!,
+                        style: GoogleFonts.manrope(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFFDC2626),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
 
                     // Field 2: Password with Eye Toggle (Exact match: lines 434-493)
@@ -593,7 +627,10 @@ class _LoginScreenState extends State<LoginScreen> {
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppColors.line, width: 1.5),
+                        border: Border.all(
+                          color: _passwordError != null ? const Color(0xFFDC2626) : AppColors.line,
+                          width: 1.5,
+                        ),
                       ),
                       child: Row(
                         children: [
@@ -602,6 +639,16 @@ class _LoginScreenState extends State<LoginScreen> {
                               controller: _passwordController,
                               obscureText: !_showPassword,
                               autofillHints: const [AutofillHints.password],
+                              onChanged: (val) {
+                                final err = (_submittedOnce || _passwordTouched)
+                                    ? FormValidators.validateLoginPassword(val)
+                                    : null;
+                                setState(() {
+                                  _passwordTouched = true;
+                                  _passwordError = err;
+                                  if (_errorMsg.isNotEmpty) _errorMsg = '';
+                                });
+                              },
                               style: GoogleFonts.manrope(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
@@ -636,6 +683,17 @@ class _LoginScreenState extends State<LoginScreen> {
                         ],
                       ),
                     ),
+                    if (_passwordError != null) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        _passwordError!,
+                        style: GoogleFonts.manrope(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFFDC2626),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -730,6 +788,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   borderRadius: BorderRadius.circular(16),
                   child: Container(
                     height: 52,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
                       color: const Color(0xFFF0FDF4),
                       borderRadius: BorderRadius.circular(16),
@@ -754,12 +813,15 @@ class _LoginScreenState extends State<LoginScreen> {
                           color: Color(0xFF166534),
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          'No credentials? Get access',
-                          style: GoogleFonts.manrope(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF166534),
+                        Flexible(
+                          child: Text(
+                            'No credentials? Get access',
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.manrope(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF166534),
+                            ),
                           ),
                         ),
                       ],

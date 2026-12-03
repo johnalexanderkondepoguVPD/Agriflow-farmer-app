@@ -255,6 +255,30 @@ class FarmerRepository {
     );
   }
 
+  Future<Map<String, dynamic>> requestPersonalChange({
+    required String name,
+    String? district,
+    String? village,
+    String? address,
+  }) async {
+    final payload = <String, dynamic>{
+      'name': name.trim(),
+    };
+    if (district != null && district.trim().isNotEmpty) {
+      payload['district'] = district.trim();
+    }
+    if (village != null && village.trim().isNotEmpty) {
+      payload['village'] = village.trim();
+    }
+    if (address != null && address.trim().isNotEmpty) {
+      payload['address'] = address.trim();
+    }
+    return _client.call<Map<String, dynamic>>(
+      (d) => d.post('/profile/personal-request', data: payload),
+      (j) => Map<String, dynamic>.from(j as Map),
+    );
+  }
+
   // ─────────────────────────────────────────────────────────────────────────
   // DASHBOARD & MARKET
   // ─────────────────────────────────────────────────────────────────────────
