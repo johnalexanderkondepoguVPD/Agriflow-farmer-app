@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +16,9 @@ class _FakeWorkflowRepository extends FarmerRepository {
   int purchaseCalls = 0;
   String? lastPurchasedWarehouse;
   dynamic lastPurchasedWarehouseId;
+  Completer<Map<String, dynamic>>? purchaseCompleter;
+  String? purchaseErrorToThrow;
+  int getFarmerProfileCalls = 0;
 
   int addCropCalls = 0;
   String? lastAddedCropType;
@@ -149,7 +154,10 @@ class _FakeWorkflowRepository extends FarmerRepository {
   Future<dynamic> getFarmerId() async => '14';
 
   @override
-  Future<Map<String, dynamic>?> getFarmerProfile() async => Map<String, dynamic>.from(profileData);
+  Future<Map<String, dynamic>?> getFarmerProfile() async {
+    getFarmerProfileCalls++;
+    return Map<String, dynamic>.from(profileData);
+  }
 
   @override
   Future<Map<String, dynamic>> updateProfile(Map<String, dynamic> body) async {
@@ -229,6 +237,12 @@ class _FakeWorkflowRepository extends FarmerRepository {
     purchaseCalls++;
     lastPurchasedWarehouse = warehouse;
     lastPurchasedWarehouseId = warehouseId;
+    if (purchaseErrorToThrow != null) {
+      throw Exception(purchaseErrorToThrow);
+    }
+    if (purchaseCompleter != null) {
+      return purchaseCompleter!.future;
+    }
     return {
       'success': true,
       'invoice_number': 'INV-7701',
@@ -519,6 +533,67 @@ void main() {
       expect(find.text('Personal Info Change Rejected'), findsOneWidget);
       expect(find.textContaining('Admin Reason: Aadhaar name mismatch'), findsOneWidget);
       expect(find.byIcon(Icons.edit_rounded), findsOneWidget);
+    });
+
+    testWidgets('5. Seed purchase confirm shows Confirming Purchase (not Booking), avoids extra profile fetch, pops cleanly into Purchase Booked invoice, and shows errors inline', (tester) async {
+      tester.view.physicalSize = const Size(384, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = _FakeWorkflowRepository();
+      await tester.pumpWidget(_wrapScreen(SeedCatalogScreen(repository: repo)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Purchase').first);
+      await tester.pumpAndSettle();
+
+      repo.getFarmerProfileCalls = 0;
+      repo.purchaseCompleter = Completer<Map<String, dynamic>>();
+
+      await tester.ensureVisible(find.text('Confirm'));
+      await tester.tap(find.text('Confirm'));
+      await tester.pump();
+
+      // Shows confirming state (never 'Booking...'), avoids blocking on /profile, and does not render invoice behind open sheet
+      expect(find.text('Booking...'), findsNothing);
+      expect(find.text('Confirming Purchase...'), findsOneWidget);
+      expect(find.text('Purchase Booked!'), findsNothing);
+      expect(repo.getFarmerProfileCalls, equals(0));
+
+      repo.purchaseCompleter!.complete({
+        'success': true,
+        'invoice_number': 'INV-7701',
+        'quantity_kg': 1.0,
+        'price_per_kg': 180.0,
+        'total_amount': 180.0,
+        'payment_status': 'Unpaid',
+      });
+      await tester.pumpAndSettle();
+
+      // Sheet closes and transitions cleanly to Purchase Booked invoice screen
+      expect(find.text('Confirm'), findsNothing);
+      expect(find.text('Purchase Booked!'), findsOneWidget);
+      expect(find.text('Invoice generated'), findsOneWidget);
+      expect(find.text('INV-7701'), findsOneWidget);
+
+      // Verify backend errors surface inside open purchase sheet instead of leaving stuck state
+      await tester.ensureVisible(find.text('Done'));
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      repo.purchaseCompleter = null;
+      repo.purchaseErrorToThrow = 'Insufficient seed stock in selected warehouse.';
+
+      await tester.tap(find.text('Purchase').first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Confirm'));
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Insufficient seed stock in selected warehouse.'), findsOneWidget);
+      expect(find.text('Confirm'), findsOneWidget);
+      expect(find.text('Purchase Booked!'), findsNothing);
     });
   });
 }

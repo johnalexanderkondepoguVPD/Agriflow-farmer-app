@@ -314,8 +314,10 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
   }
 
   // ── Purchase confirmation ────────────────────────────────────────────
-  Future<void> _handleConfirmPurchase() async {
-    if (_selectedSeed == null) return;
+  Future<({Map<String, dynamic>? invoice, String? error})> _handleConfirmPurchase({
+    VoidCallback? onPurchasingChanged,
+  }) async {
+    if (_selectedSeed == null) return (invoice: null, error: null);
     final seedObj = Map<String, dynamic>.from(_selectedSeed!);
     final seedId = seedObj['id']?.toString() ?? '';
     final qty = (_quantities[seedId] ?? 1).toDouble();
@@ -323,12 +325,12 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
     final totalAmount = qty * gradeUnitPrice;
 
     setState(() => _purchasing = true);
+    onPurchasingChanged?.call();
     try {
-      final profile = await _repo.getFarmerProfile();
-      if (profile == null || profile['farmer_id'] == null) {
-        throw Exception('Farmer profile not found.');
-      }
-      final farmerId = profile['farmer_id']?.toString() ?? '';
+      final cachedId = _repo.currentUser?.id;
+      final farmerId = (cachedId != null && cachedId.isNotEmpty)
+          ? cachedId
+          : ((await _repo.getFarmerId())?.toString() ?? '');
 
       final selectedWh = _warehouses.firstWhere(
         (w) => (w['name'] as String? ?? '').trim().toLowerCase() == _warehouse.trim().toLowerCase(),
@@ -384,38 +386,36 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
           (result['payment_status'] as String?) ??
           'Unpaid';
 
-      if (mounted) {
-        setState(() {
-          _quantities[seedId] = 1; // SSS-004: Reset quantity selector to default 1 kg
-          _selectedSeed = null;
-          _successInvoice = {
-            'invoiceNumber': invoiceNum,
-            'date': dateStr,
-            'seedName': seedName,
-            'variety': variety,
-            'quantityKg': actualQty,
-            'grade': _grade,
-            'warehouse': _warehouse,
-            'unitPrice': actualUnitPrice,
-            'totalAmount': actualTotal,
-            'paymentStatus': paymentStatus,
-            'seed': seedObj,
-            'imageUrl': seedObj['image_url'] ?? seedObj['imageUrl'],
-          };
-        });
-        _loadPurchases();
-      }
+      final invoiceData = <String, dynamic>{
+        'invoiceNumber': invoiceNum,
+        'date': dateStr,
+        'seedName': seedName,
+        'variety': variety,
+        'quantityKg': actualQty,
+        'grade': _grade,
+        'warehouse': _warehouse,
+        'unitPrice': actualUnitPrice,
+        'totalAmount': actualTotal,
+        'paymentStatus': paymentStatus,
+        'seed': seedObj,
+        'imageUrl': seedObj['image_url'] ?? seedObj['imageUrl'],
+      };
+      return (invoice: invoiceData, error: null);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-            backgroundColor: const Color(0xFFD9704C),
-          ),
-        );
-      }
+      final cleanMsg = e
+          .toString()
+          .replaceFirst('Exception: ', '')
+          .replaceFirst('ApiException: ', '')
+          .trim();
+      return (
+        invoice: null,
+        error: cleanMsg.isNotEmpty ? cleanMsg : 'Could not place order. Please try again.',
+      );
     } finally {
-      if (mounted) setState(() => _purchasing = false);
+      if (mounted) {
+        setState(() => _purchasing = false);
+        onPurchasingChanged?.call();
+      }
     }
   }
 
@@ -1731,8 +1731,8 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
-      builder: (context) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (innerCtx, setSheetState) {
           final qty = _quantities[seedId] ?? 1;
           final unitPrice = _getGradeUnitPrice(seed, _grade);
           final total = qty * unitPrice;
@@ -1750,7 +1750,7 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
           return Padding(
             padding: EdgeInsets.only(
               left: 20, right: 20, top: 24,
-              bottom: MediaQuery.of(context).viewInsets.bottom + 32,
+              bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 32,
             ),
             child: SingleChildScrollView(
               child: Column(
@@ -1761,7 +1761,7 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                   Row(
                     children: [
                       GestureDetector(
-                        onTap: () { Navigator.pop(context); setState(() => _selectedSeed = null); },
+                        onTap: _purchasing ? null : () { Navigator.pop(sheetCtx); setState(() => _selectedSeed = null); },
                         child: const Text('‹', style: TextStyle(fontSize: 26, color: Color(0xFF1B4D3E), fontWeight: FontWeight.w700)),
                       ),
                       const SizedBox(width: 12),
@@ -1898,12 +1898,12 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                     onTap: () async {
                       final now = DateTime.now();
                       final picked = await showDatePicker(
-                        context: context,
+                        context: sheetCtx,
                         initialDate: now.add(const Duration(days: 1)),
                         firstDate: now,
                         lastDate: now.add(const Duration(days: 90)),
-                        builder: (context, child) => Theme(
-                          data: Theme.of(context).copyWith(
+                        builder: (pickerCtx, child) => Theme(
+                          data: Theme.of(pickerCtx).copyWith(
                             colorScheme: const ColorScheme.light(primary: Color(0xFF1B4D3E)),
                           ),
                           child: child!,
@@ -2020,7 +2020,7 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                           runSpacing: 8,
                           children: [
                             OutlinedButton(
-                              onPressed: () { Navigator.pop(context); setState(() => _selectedSeed = null); },
+                              onPressed: _purchasing ? null : () { Navigator.pop(sheetCtx); setState(() => _selectedSeed = null); },
                               style: OutlinedButton.styleFrom(
                                 side: const BorderSide(color: Color(0xFFE1E8D8)),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -2045,19 +2045,40 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                                   return;
                                 }
                                 setSheetState(() => sheetError = null);
-                                await _handleConfirmPurchase();
-                                if (!context.mounted) return;
-                                if (_successInvoice != null) {
-                                  Navigator.pop(context);
-                                } else {
+                                final purchaseRes = await _handleConfirmPurchase(
+                                  onPurchasingChanged: () {
+                                    if (sheetCtx.mounted) setSheetState(() {});
+                                  },
+                                );
+                                if (purchaseRes.invoice != null) {
+                                  if (sheetCtx.mounted) {
+                                    Navigator.of(sheetCtx).pop();
+                                  }
+                                  if (!mounted) return;
+                                  setState(() {
+                                    _quantities[seedId] = 1; // SSS-004: Reset quantity selector to default 1 kg
+                                    _selectedSeed = null;
+                                    _successInvoice = purchaseRes.invoice;
+                                  });
+                                  _loadPurchases();
+                                  _loadSeeds();
+                                } else if (purchaseRes.error != null && sheetCtx.mounted) {
                                   setSheetState(() {
-                                    sheetError = _error ?? 'Could not place order. Please try again.';
+                                    sheetError = purchaseRes.error;
                                   });
                                 }
                               },
-                              icon: const Text('✓', style: TextStyle(fontSize: 14)),
-                              label: Text(_purchasing ? context.tr('purchasing') : context.tr('confirm'),
-                                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+                              icon: _purchasing
+                                  ? const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                    )
+                                  : const Text('✓', style: TextStyle(fontSize: 14)),
+                              label: Text(
+                                _purchasing ? context.tr('purchasing') : context.tr('confirm'),
+                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                              ),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF1B4D3E),
                                 foregroundColor: Colors.white,
