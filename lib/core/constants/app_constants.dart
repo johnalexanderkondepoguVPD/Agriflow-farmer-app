@@ -8,11 +8,11 @@ class AppConstants {
   // API Config (FastAPI Backend)
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://agriflow-backend-b0jn.onrender.com/api/v1/farmer',
+    defaultValue: 'https://agriflow-backend-760e.onrender.com/api/v1/farmer',
   );
   static const String rootApiBaseUrl = String.fromEnvironment(
     'ROOT_API_BASE_URL',
-    defaultValue: 'https://agriflow-backend-b0jn.onrender.com/api/v1',
+    defaultValue: 'https://agriflow-backend-760e.onrender.com/api/v1',
   );
 
   // Local Storage Keys
