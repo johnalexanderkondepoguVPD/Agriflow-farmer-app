@@ -2060,6 +2060,21 @@ class _SeedCatalogScreenState extends State<SeedCatalogScreen> {
                                     _selectedSeed = null;
                                     _successInvoice = purchaseRes.invoice;
                                   });
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        '${purchaseRes.invoice!['invoiceNumber']} • ${purchaseRes.invoice!['seedName']}',
+                                      ),
+                                      backgroundColor: const Color(0xFF2E7D5B),
+                                      behavior: SnackBarBehavior.floating,
+                                      margin: EdgeInsets.only(
+                                        bottom: MediaQuery.of(context).size.height - 150,
+                                        left: 16,
+                                        right: 16,
+                                      ),
+                                      duration: const Duration(seconds: 3),
+                                    ),
+                                  );
                                   _loadPurchases();
                                   _loadSeeds();
                                 } else if (purchaseRes.error != null && sheetCtx.mounted) {
