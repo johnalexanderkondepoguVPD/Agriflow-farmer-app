@@ -417,9 +417,22 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
               final darkActive = mode == ThemeMode.dark;
               return IconButton(
                 tooltip: darkActive ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-                icon: Icon(
-                  darkActive ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-                  color: darkActive ? AppColors.amber : AppColors.forest,
+                icon: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.85, end: 1.0).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: Icon(
+                    darkActive ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                    key: ValueKey<bool>(darkActive),
+                    color: darkActive ? AppColors.amber : AppColors.forest,
+                  ),
                 ),
                 onPressed: () {
                   ref.read(themeProvider.notifier).toggleTheme();

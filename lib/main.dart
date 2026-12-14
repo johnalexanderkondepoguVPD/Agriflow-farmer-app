@@ -32,6 +32,15 @@ Future<void> main() async {
   unawaited(NotificationService().initialize());
 }
 
+class _AppScrollBehavior extends MaterialScrollBehavior {
+  const _AppScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    return const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+  }
+}
+
 class FarmerApp extends ConsumerWidget {
   const FarmerApp({super.key});
 
@@ -46,6 +55,9 @@ class FarmerApp extends ConsumerWidget {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: currentThemeMode,
+      themeAnimationDuration: const Duration(milliseconds: 220),
+      themeAnimationCurve: Curves.easeOutCubic,
+      scrollBehavior: const _AppScrollBehavior(),
       routerConfig: appRouter,
       locale: currentLocale,
       localizationsDelegates: const [
