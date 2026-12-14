@@ -18,4 +18,13 @@ class AppColors {
   static const Color textFaint = Color(0xFF8B9689);
   static const Color line = Color(0xFFE1E8D8);
   static const Color alert = Color(0xFFD9704C);
+
+  // Dark Botanical Forest palette (matching farmer_web html.dark)
+  static const Color darkBackground = Color(0xFF0D1915);
+  static const Color darkSurface = Color(0xFF13251F);
+  static const Color darkSurfaceAlt = Color(0xFF1A332B);
+  static const Color darkCanopy = Color(0xFF4EA47B);
+  static const Color darkTextMain = Color(0xFFE7F0EA);
+  static const Color darkTextMuted = Color(0xFFA8BDB2);
+  static const Color darkLine = Color(0xFF27443A);
 }

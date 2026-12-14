@@ -17,6 +17,7 @@ class AppConstants {
 
   // Local Storage Keys
   static const String keyLanguage = 'selected_language';
+  static const String keyTheme = 'agriflow_theme';
   static const String keyUserSession = 'user_session';
   static const String keyOnboardingComplete = 'onboarding_complete';
 }

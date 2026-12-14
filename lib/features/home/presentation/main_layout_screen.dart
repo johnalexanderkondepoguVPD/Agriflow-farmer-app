@@ -9,6 +9,7 @@ import '../../../core/localization/locale_provider.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/theme_provider.dart';
 import '../../../data/repositories/farmer_repository.dart';
 import '../../account/presentation/account_screen.dart';
 import '../../crops/presentation/crops_screen.dart';
@@ -374,6 +375,9 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
     final unreadCount = _unreadCount > 0
         ? _unreadCount
         : _notifications.where((n) => !(n['is_read'] as bool? ?? false)).length;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final headerTextColor = isDark ? AppColors.darkTextMain : AppColors.forest;
+    final headerSubColor = isDark ? AppColors.darkCanopy : AppColors.canopy;
 
     return Scaffold(
       appBar: AppBar(
@@ -389,7 +393,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
                 Text(
                   AppConstants.appName,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: AppColors.forest,
+                        color: headerTextColor,
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
                       ),
@@ -397,7 +401,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
                 Text(
                   'FARMER PORTAL',
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: AppColors.canopy,
+                        color: headerSubColor,
                         fontSize: 10,
                         letterSpacing: 1,
                       ),
@@ -407,6 +411,22 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
           ],
         ),
         actions: [
+          Consumer(
+            builder: (context, ref, _) {
+              final mode = ref.watch(themeProvider);
+              final darkActive = mode == ThemeMode.dark;
+              return IconButton(
+                tooltip: darkActive ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+                icon: Icon(
+                  darkActive ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                  color: darkActive ? AppColors.amber : AppColors.forest,
+                ),
+                onPressed: () {
+                  ref.read(themeProvider.notifier).toggleTheme();
+                },
+              );
+            },
+          ),
           Consumer(
             builder: (context, ref, _) {
               return PopupMenuButton<String>(
@@ -466,7 +486,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
             icon: Badge(
               label: unreadCount > 0 ? Text('$unreadCount') : null,
               isLabelVisible: unreadCount > 0,
-              child: const Icon(Icons.notifications_none_outlined, color: AppColors.forest),
+              child: Icon(Icons.notifications_none_outlined, color: headerTextColor),
             ),
             onPressed: _showNotificationModal,
           ),
@@ -488,32 +508,32 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
             _homeKey.currentState?.refreshDashboard();
           }
         },
-        backgroundColor: AppColors.surface,
-        indicatorColor: AppColors.surfaceAlt,
+        backgroundColor: isDark ? AppColors.darkSurface : AppColors.surface,
+        indicatorColor: isDark ? AppColors.darkSurfaceAlt : AppColors.surfaceAlt,
         destinations: [
           NavigationDestination(
             icon: const Icon(Icons.home_outlined),
-            selectedIcon: const Icon(Icons.home, color: AppColors.forest),
+            selectedIcon: Icon(Icons.home, color: headerTextColor),
             label: context.tr('navHome'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.shopping_bag_outlined),
-            selectedIcon: const Icon(Icons.shopping_bag, color: AppColors.forest),
+            selectedIcon: Icon(Icons.shopping_bag, color: headerTextColor),
             label: context.tr('navSeeds'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.grass_outlined),
-            selectedIcon: const Icon(Icons.grass, color: AppColors.forest),
+            selectedIcon: Icon(Icons.grass, color: headerTextColor),
             label: context.tr('navCrops'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.warehouse_outlined),
-            selectedIcon: const Icon(Icons.warehouse, color: AppColors.forest),
+            selectedIcon: Icon(Icons.warehouse, color: headerTextColor),
             label: context.tr('navGrain'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.person_outline),
-            selectedIcon: const Icon(Icons.person, color: AppColors.forest),
+            selectedIcon: Icon(Icons.person, color: headerTextColor),
             label: context.tr('navAccount'),
           ),
         ],

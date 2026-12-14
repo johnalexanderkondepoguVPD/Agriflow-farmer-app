@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -10,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/theme/theme_provider.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/services/connectivity_service.dart';
 import '../../../core/services/notification_service.dart';
@@ -3454,6 +3456,23 @@ class _AccountScreenState extends State<AccountScreen> {
                 emoji: '❓',
                 title: context.tr('helpSupport'),
                 onTap: () => setState(() => _subView = 'help'),
+              ),
+              const Divider(color: Color(0xFFE2E8F0), height: 1),
+              Builder(
+                builder: (tileCtx) {
+                  final isDark = Theme.of(tileCtx).brightness == Brightness.dark;
+                  return buildMenuItem(
+                    emoji: isDark ? '☀️' : '🌙',
+                    title: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+                    onTap: () {
+                      try {
+                        ProviderScope.containerOf(tileCtx, listen: false)
+                            .read(themeProvider.notifier)
+                            .toggleTheme();
+                      } catch (_) {}
+                    },
+                  );
+                },
               ),
               const Divider(color: Color(0xFFE2E8F0), height: 1),
               buildMenuItem(

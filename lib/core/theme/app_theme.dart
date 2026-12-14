@@ -93,4 +93,94 @@ class AppTheme {
       ),
     );
   }
+
+  static ThemeData get darkTheme {
+    return ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: AppColors.darkBackground,
+      primaryColor: AppColors.darkCanopy,
+      colorScheme: const ColorScheme.dark(
+        primary: AppColors.darkCanopy,
+        secondary: AppColors.amber,
+        surface: AppColors.darkSurface,
+        error: AppColors.alert,
+        onPrimary: Colors.white,
+        onSecondary: Colors.white,
+        onSurface: AppColors.darkTextMain,
+      ),
+      textTheme: TextTheme(
+        displayLarge: GoogleFonts.fraunces(
+          fontSize: 28,
+          fontWeight: FontWeight.bold,
+          color: AppColors.darkTextMain,
+        ),
+        displayMedium: GoogleFonts.fraunces(
+          fontSize: 22,
+          fontWeight: FontWeight.w700,
+          color: AppColors.darkTextMain,
+        ),
+        titleLarge: GoogleFonts.manrope(
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          color: AppColors.darkTextMain,
+        ),
+        titleMedium: GoogleFonts.manrope(
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: AppColors.darkTextMain,
+        ),
+        bodyLarge: GoogleFonts.manrope(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: AppColors.darkTextMain,
+        ),
+        bodyMedium: GoogleFonts.manrope(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: AppColors.darkTextMuted,
+        ),
+        labelSmall: GoogleFonts.jetBrainsMono(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: AppColors.darkTextMuted,
+        ),
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: AppColors.darkSurface,
+        elevation: 0,
+        centerTitle: false,
+        iconTheme: IconThemeData(color: AppColors.darkTextMain),
+      ),
+      cardTheme: CardThemeData(
+        color: AppColors.darkSurface,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: AppColors.darkLine, width: 1),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: AppColors.darkSurfaceAlt,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.darkLine, width: 1.5),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.darkLine, width: 1.5),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.darkCanopy, width: 2),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.alert, width: 1.5),
+        ),
+      ),
+    );
+  }
 }

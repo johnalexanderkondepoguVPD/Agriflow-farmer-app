@@ -11,6 +11,7 @@ import 'core/routing/app_router.dart';
 import 'core/services/connectivity_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/theme_provider.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,11 +38,14 @@ class FarmerApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currentLocale = ref.watch(localeProvider);
+    final currentThemeMode = ref.watch(themeProvider);
 
     return MaterialApp.router(
       title: 'Siva Sai Seeds',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: currentThemeMode,
       routerConfig: appRouter,
       locale: currentLocale,
       localizationsDelegates: const [
