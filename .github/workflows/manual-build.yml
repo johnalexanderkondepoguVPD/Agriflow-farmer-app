@@ -72,6 +72,16 @@ jobs:
           channel: "stable"
           cache: true
 
+      - name: Restore GoogleService-Info.plist from GitHub Secret
+        env:
+          GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST }}
+        run: |
+          if [ -z "$GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
+            echo "::error::Missing GitHub Secret GOOGLE_SERVICE_INFO_PLIST (base64-encoded ios/Runner/GoogleService-Info.plist)."
+            exit 1
+          fi
+          echo "$GOOGLE_SERVICE_INFO_PLIST_B64" | base64 --decode > ios/Runner/GoogleService-Info.plist
+
       - name: Install dependencies
         run: flutter pub get
 
