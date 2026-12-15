@@ -98,6 +98,8 @@ class FarmerRepository {
       _cachedProfile = Map<String, dynamic>.from(data['farmer_profile'] as Map);
     }
 
+    // Clear any previous farmer's cached notifications/token state before binding the new session
+    NotificationService().onSignOut();
     // Immediately complete FCM registration handshake for this authenticated farmer
     unawaited(NotificationService().registerTokenWithBackend(force: true));
     unawaited(NotificationService().refreshNotifications());
@@ -130,10 +132,12 @@ class FarmerRepository {
   }
 
   Future<void> signOut({String? fcmToken}) async {
+    final tokenToUnregister =
+        (fcmToken != null && fcmToken.isNotEmpty) ? fcmToken : NotificationService().currentToken;
     try {
-      if (fcmToken != null && fcmToken.isNotEmpty) {
+      if (tokenToUnregister != null && tokenToUnregister.isNotEmpty) {
         await _client.call(
-          (d) => d.post('/auth/logout', data: {'fcm_token': fcmToken}),
+          (d) => d.post('/auth/logout', data: {'fcm_token': tokenToUnregister}),
           (_) => null,
         );
       } else {

@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/theme/theme_provider.dart';
+import '../../../core/widgets/theme_toggle_pill.dart';
 import '../../../core/localization/app_localizations.dart';
 import '../../../core/services/connectivity_service.dart';
 import '../../../core/services/notification_service.dart';
@@ -3461,16 +3462,65 @@ class _AccountScreenState extends State<AccountScreen> {
               Builder(
                 builder: (tileCtx) {
                   final isDark = Theme.of(tileCtx).brightness == Brightness.dark;
-                  return buildMenuItem(
-                    emoji: isDark ? '☀️' : '🌙',
-                    title: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-                    onTap: () {
-                      try {
-                        ProviderScope.containerOf(tileCtx, listen: false)
-                            .read(themeProvider.notifier)
-                            .toggleTheme();
-                      } catch (_) {}
-                    },
+                  void handleToggle() {
+                    try {
+                      ProviderScope.containerOf(tileCtx, listen: false)
+                          .read(themeProvider.notifier)
+                          .toggleTheme();
+                    } catch (_) {}
+                  }
+
+                  return InkWell(
+                    onTap: handleToggle,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: isDark ? AppColors.darkSurfaceAlt : AppColors.surfaceAlt,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              isDark ? Icons.nightlight_round : Icons.wb_sunny_rounded,
+                              size: 18,
+                              color: AppColors.amber,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Appearance',
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: isDark ? AppColors.darkTextMain : AppColors.forest,
+                                  ),
+                                ),
+                                Text(
+                                  isDark ? 'Dark Mode' : 'Light Mode',
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: isDark ? AppColors.darkTextMuted : AppColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          ThemeTogglePill(
+                            isDark: isDark,
+                            compact: false,
+                            onToggle: handleToggle,
+                          ),
+                        ],
+                      ),
+                    ),
                   );
                 },
               ),

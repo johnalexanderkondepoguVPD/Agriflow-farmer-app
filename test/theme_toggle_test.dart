@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:farmer_flutter/core/constants/app_constants.dart';
 import 'package:farmer_flutter/core/theme/app_theme.dart';
 import 'package:farmer_flutter/core/theme/theme_provider.dart';
+import 'package:farmer_flutter/core/widgets/theme_toggle_pill.dart';
 
 void main() {
   testWidgets('themeProvider toggles between light and dark mode and persists', (tester) async {
@@ -24,13 +25,9 @@ void main() {
                 body: Column(
                   children: [
                     Text(mode == ThemeMode.dark ? 'DARK' : 'LIGHT'),
-                    IconButton(
-                      icon: Icon(
-                        mode == ThemeMode.dark
-                            ? Icons.light_mode_outlined
-                            : Icons.dark_mode_outlined,
-                      ),
-                      onPressed: () => ref.read(themeProvider.notifier).toggleTheme(),
+                    ThemeTogglePill(
+                      isDark: mode == ThemeMode.dark,
+                      onToggle: () => ref.read(themeProvider.notifier).toggleTheme(),
                     ),
                   ],
                 ),
@@ -43,18 +40,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('LIGHT'), findsOneWidget);
-    expect(find.byIcon(Icons.dark_mode_outlined), findsOneWidget);
+    expect(find.byType(ThemeTogglePill), findsOneWidget);
 
-    await tester.tap(find.byType(IconButton));
+    await tester.tap(find.byType(ThemeTogglePill));
     await tester.pumpAndSettle();
 
     expect(find.text('DARK'), findsOneWidget);
-    expect(find.byIcon(Icons.light_mode_outlined), findsOneWidget);
 
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(AppConstants.keyTheme), 'dark');
 
-    await tester.tap(find.byType(IconButton));
+    await tester.tap(find.byType(ThemeTogglePill));
     await tester.pumpAndSettle();
 
     expect(find.text('LIGHT'), findsOneWidget);

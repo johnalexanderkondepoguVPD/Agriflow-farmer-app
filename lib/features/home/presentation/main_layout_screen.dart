@@ -10,6 +10,7 @@ import '../../../core/network/api_client.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/theme_provider.dart';
+import '../../../core/widgets/theme_toggle_pill.dart';
 import '../../../data/repositories/farmer_repository.dart';
 import '../../account/presentation/account_screen.dart';
 import '../../crops/presentation/crops_screen.dart';
@@ -60,6 +61,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
     _unreadCount = NotificationService().unreadCount.value;
 
     ApiClient.globalSessionExpiredHandler = () {
+      NotificationService().onSignOut();
       if (mounted) {
         context.go('/login');
       }
@@ -415,28 +417,12 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
             builder: (context, ref, _) {
               final mode = ref.watch(themeProvider);
               final darkActive = mode == ThemeMode.dark;
-              return IconButton(
-                tooltip: darkActive ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-                icon: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, animation) => FadeTransition(
-                    opacity: animation,
-                    child: ScaleTransition(
-                      scale: Tween<double>(begin: 0.85, end: 1.0).animate(animation),
-                      child: child,
-                    ),
-                  ),
-                  child: Icon(
-                    darkActive ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-                    key: ValueKey<bool>(darkActive),
-                    color: darkActive ? AppColors.amber : AppColors.forest,
-                  ),
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ThemeTogglePill(
+                  isDark: darkActive,
+                  onToggle: () => ref.read(themeProvider.notifier).toggleTheme(),
                 ),
-                onPressed: () {
-                  ref.read(themeProvider.notifier).toggleTheme();
-                },
               );
             },
           ),
@@ -448,9 +434,9 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
                 icon: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFF1F5F9),
+                    color: isDark ? AppColors.darkSurfaceAlt : AppColors.surfaceAlt,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                    border: Border.all(color: isDark ? AppColors.darkLine : AppColors.line),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -460,7 +446,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
                         style: GoogleFonts.manrope(
                           fontSize: 13,
                           fontWeight: FontWeight.w800,
-                          color: AppColors.forest,
+                          color: headerTextColor,
                         ),
                       ),
                       Text(
@@ -468,7 +454,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> with WidgetsBinding
                         style: GoogleFonts.manrope(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
-                          color: const Color(0xFF64748B),
+                          color: isDark ? AppColors.darkTextMuted : AppColors.textMuted,
                         ),
                       ),
                     ],
