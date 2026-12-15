@@ -1,37 +1,70 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/app_constants.dart';
 import '../services/connectivity_service.dart';
 
 class TokenStore {
   static const _s = FlutterSecureStorage();
+  static const _fallbackAccessKey = 'fallback_access_token';
+  static const _fallbackRefreshKey = 'fallback_refresh_token';
   static String? _cachedAccess;
   static String? _cachedRefresh;
 
   Future<String?> get access async {
     if (_cachedAccess != null && _cachedAccess!.isNotEmpty) return _cachedAccess;
-    _cachedAccess = await _s.read(key: 'access_token');
+    try {
+      _cachedAccess = await _s.read(key: 'access_token');
+    } catch (_) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        _cachedAccess = prefs.getString(_fallbackAccessKey);
+      } catch (_) {}
+    }
     return _cachedAccess;
   }
 
   Future<String?> get refresh async {
     if (_cachedRefresh != null && _cachedRefresh!.isNotEmpty) return _cachedRefresh;
-    _cachedRefresh = await _s.read(key: 'refresh_token');
+    try {
+      _cachedRefresh = await _s.read(key: 'refresh_token');
+    } catch (_) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        _cachedRefresh = prefs.getString(_fallbackRefreshKey);
+      } catch (_) {}
+    }
     return _cachedRefresh;
   }
 
   Future<void> save(String access, String refresh) async {
     _cachedAccess = access;
     _cachedRefresh = refresh;
-    await _s.write(key: 'access_token', value: access);
-    await _s.write(key: 'refresh_token', value: refresh);
+    try {
+      await _s.write(key: 'access_token', value: access);
+      await _s.write(key: 'refresh_token', value: refresh);
+    } catch (_) {
+      // Fallback for sideloaded iOS builds where Keychain entitlements (-34018) fail.
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_fallbackAccessKey, access);
+        await prefs.setString(_fallbackRefreshKey, refresh);
+      } catch (_) {}
+    }
   }
 
   Future<void> clear() async {
     _cachedAccess = null;
     _cachedRefresh = null;
-    await _s.deleteAll();
+    try {
+      await _s.deleteAll();
+    } catch (_) {}
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_fallbackAccessKey);
+      await prefs.remove(_fallbackRefreshKey);
+    } catch (_) {}
   }
 }
 
